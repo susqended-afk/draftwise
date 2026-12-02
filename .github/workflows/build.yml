@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. 0.39.0)'
+        required: true
+        default: '0.39.0'
 
 permissions:
   contents: write
@@ -25,13 +31,24 @@ jobs:
         run: npm run build:web
 
       - name: Build Electron
-        run: npx electron-builder --win
+        run: npx electron-builder --win --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload release assets
+      - name: Create release and upload
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name != 'main' && github.ref_name || format('v{0}', github.event.inputs.version) }}
+          name: ${{ github.ref_name != 'main' && github.ref_name || format('v{0}', github.event.inputs.version) }}
+          body: |
+            ## DraftWise v0.39.0 — AI Coaching Engine
+
+            ### New Features
+            - Live AI coach (Claude Vision) watches your screen + game data
+            - Voice callouts for ganks, jungle tracking, map awareness, deaths, objectives
+            - TTS with voice selection and speed control
+            - Settings panel for API key, TTS, analysis interval
+            - In-game overlays (INSERT to toggle): build path + skill order
           files: |
             dist/*.exe
             dist/*.yml
