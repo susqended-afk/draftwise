@@ -1,7 +1,7 @@
 {
   "name": "draftwise",
   "private": true,
-  "version": "2.0.0",
+  "version": "0.39.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
+    "electron-updater": "^6.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "screenshot-desktop": "^1.15.0",
@@ -34,6 +35,12 @@
   "build": {
     "appId": "com.draftwise.app",
     "productName": "Draftwise",
+    "publish": {
+      "provider": "github",
+      "owner": "susqended-afk",
+      "repo": "draftwise",
+      "releaseType": "release"
+    },
     "win": {
       "target": ["nsis"]
     },
