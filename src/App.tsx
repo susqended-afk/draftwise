@@ -911,6 +911,7 @@ export default function App() {
         {screen === 'settings' ? (
           <SettingsPanel />
         ) : (
+        <>
         <div className="grid grid-cols-12 gap-4">
 
           {/* ─── BLUE SIDE ─── */}
@@ -1086,47 +1087,45 @@ export default function App() {
           </div>
         </div>
 
-        {/* ─── Champion Browser ─── */}
-        <div className="mt-6">
-          <div className="flex items-center gap-3 mb-4">
-            <h2 className="font-display text-lol-gold tracking-widest text-sm uppercase">Champion Browser</h2>
-            <div className="flex-1 divider-gold" />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            {ROLES.map(role => (
-              <div key={role} className="card p-3">
-                <div className="flex items-center gap-2 mb-3">
-                  <span className="text-xl">{ROLE_ICONS[role]}</span>
-                  <span className="font-display text-lol-gold tracking-wider text-sm">{ROLE_LABELS[role]}</span>
-                  <span className="text-xs text-lol-parchment/40 ml-auto">Tier ranking</span>
+          {/* ─── Champion Browser ─── */}
+          <div className="mt-6">
+            <div className="flex items-center gap-3 mb-4">
+              <h2 className="font-display text-lol-gold tracking-widest text-sm uppercase">Champion Browser</h2>
+              <div className="flex-1 divider-gold" />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              {ROLES.map(role => (
+                <div key={role} className="card p-3">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="text-xl">{ROLE_ICONS[role]}</span>
+                    <span className="font-display text-lol-gold tracking-wider text-sm">{ROLE_LABELS[role]}</span>
+                    <span className="text-xs text-lol-parchment/40 ml-auto">Tier ranking</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {CHAMPIONS.filter(c => c.roles.includes(role))
+                      .sort((a, b) => ['S', 'A', 'B', 'C'].indexOf(a.tier) - ['S', 'A', 'B', 'C'].indexOf(b.tier))
+                      .map(c => (
+                        <button
+                          key={c.id}
+                          onClick={() => setSelectedChamp(c)}
+                          className={clsx(
+                            'flex items-center gap-1.5 px-2 py-1 rounded border text-xs transition-all',
+                            selectedChamp?.id === c.id
+                              ? 'border-lol-gold bg-lol-gold-dark/30 text-lol-gold'
+                              : 'border-lol-border text-lol-parchment/70 hover:border-lol-gold/50 hover:text-lol-gold',
+                          )}
+                        >
+                          <ChampionIcon champion={c} size="sm" />
+                          <span>{c.name}</span>
+                          <span className={clsx('tag-pill text-[10px] px-1', TIER_COLORS[c.tier])}>{c.tier}</span>
+                        </button>
+                      ))}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {CHAMPIONS.filter(c => c.roles.includes(role))
-                    .sort((a, b) => ['S', 'A', 'B', 'C'].indexOf(a.tier) - ['S', 'A', 'B', 'C'].indexOf(b.tier))
-                    .map(c => (
-                      <button
-                        key={c.id}
-                        onClick={() => setSelectedChamp(c)}
-                        className={clsx(
-                          'flex items-center gap-1.5 px-2 py-1 rounded border text-xs transition-all',
-                          selectedChamp?.id === c.id
-                            ? 'border-lol-gold bg-lol-gold-dark/30 text-lol-gold'
-                            : 'border-lol-border text-lol-parchment/70 hover:border-lol-gold/50 hover:text-lol-gold',
-                        )}
-                      >
-                        <ChampionIcon champion={c} size="sm" />
-                        <span>{c.name}</span>
-                        <span className={clsx('tag-pill text-[10px] px-1', TIER_COLORS[c.tier])}>{c.tier}</span>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      </div>
-
-        {/* end of grid+ternary else branch */}
+        </>
         )}
 
       {/* Champion Picker Modal */}
