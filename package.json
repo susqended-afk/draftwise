@@ -1,26 +1,49 @@
 {
   "name": "draftwise",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev:electron": "vite & sleep 2 && electron . --dev",
+    "build:web": "tsc -b && vite build",
+    "build": "npm run build:web && electron-builder --win",
+    "start": "electron .",
     "preview": "vite preview"
   },
   "dependencies": {
     "clsx": "^2.1.1",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "screenshot-desktop": "^1.15.0",
+    "say": "^0.16.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.20",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
     "postcss": "^8.4.41",
     "tailwindcss": "^3.4.10",
     "typescript": "^5.5.3",
     "vite": "^5.4.2"
+  },
+  "build": {
+    "appId": "com.draftwise.app",
+    "productName": "Draftwise",
+    "win": {
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": true
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "extraResources": []
   }
 }

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:transparent;font-family:'Segoe UI',system-ui,sans-serif;color:#e2e2ea;font-size:12px;overflow:hidden;-webkit-app-region:drag;user-select:none}
+.panel{background:rgba(7,7,12,0.92);border:1px solid rgba(26,26,42,0.8);border-radius:8px;padding:0;overflow:hidden;backdrop-filter:blur(8px)}
+.hdr{display:flex;align-items:center;gap:6px;padding:6px 10px;background:rgba(12,12,20,0.95);border-bottom:1px solid rgba(26,26,42,0.6);font-size:11px}
+.hdr .d{color:#6c8eef;font-weight:800;font-size:13px}
+.hdr .title{font-weight:700;text-transform:uppercase;letter-spacing:0.5px}
+.tag{font-size:9px;font-weight:700;padding:2px 6px;border-radius:3px;text-transform:uppercase;letter-spacing:0.3px}
+.tag.csm{background:rgba(108,142,239,0.2);color:#6c8eef}
+.tag.wr{background:rgba(232,84,84,0.15);color:#e85454}
+.tag.time{color:#505068;margin-left:auto}
+.body{padding:8px 10px}
+.items{display:flex;gap:4px;margin-bottom:6px}
+.item{width:40px;text-align:center;position:relative}
+.item .box{width:38px;height:38px;border-radius:4px;background:rgba(20,20,30,0.9);border:1px solid rgba(26,26,42,0.8);display:flex;align-items:center;justify-content:center;font-size:9px;color:#8888a0;line-height:1.1}
+.item .box.bought{opacity:0.5}
+.item .box.next{border-color:#6c8eef;box-shadow:0 0 6px rgba(108,142,239,0.3)}
+.item .num{position:absolute;top:-1px;left:2px;font-size:8px;font-weight:700;color:#505068}
+.item .num.active{color:#6c8eef}
+.item .gold{font-size:9px;color:#f0b232;margin-top:2px;font-family:'Consolas',monospace}
+.item .check{color:#4ecb71;font-size:12px}
+.advice{display:flex;align-items:center;gap:5px;padding:4px 0;font-size:11px}
+.advice .badge{font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;flex-shrink:0;text-transform:uppercase}
+.badge.careful{background:rgba(232,179,57,0.2);color:#e8b339}
+.badge.next{background:rgba(108,142,239,0.2);color:#6c8eef}
+.badge.buy{background:rgba(232,84,84,0.2);color:#e85454}
+.advice .text{color:#8888a0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.advice .text b{color:#e2e2ea;font-weight:600}
+</style>
+</head>
+<body>
+<div class="panel">
+<div class="hdr">
+<span class="d">S</span>
+<span class="title">Build</span>
+<span class="tag csm" id="csm">— cs/m</span>
+<span class="tag wr" id="wr">Win —%</span>
+<span class="tag time" id="time">--:--</span>
+</div>
+<div class="body">
+<div class="items" id="items">
+<div class="item"><span class="num active">1</span><div class="box next">—</div><div class="gold">—</div></div>
+<div class="item"><span class="num">2</span><div class="box">—</div><div class="gold">—</div></div>
+<div class="item"><span class="num">3</span><div class="box">—</div><div class="gold">—</div></div>
+</div>
+<div class="advice" id="advice-line"><span class="badge careful">CAREFUL</span><span class="text">Waiting for game data...</span></div>
+<div class="advice" id="next-line"><span class="badge next">NEXT</span><span class="text" id="next-text">—</span></div>
+<div class="advice" id="buy-line"><span class="badge buy">BUY NOW</span><span class="text" id="buy-text">—</span></div>
+</div>
+</div>
+<script>
+let activeChamp='';
+const META={
+"Yasuo":{build:[{n:"Berserker's",g:1100},{n:"Kraken Slayer",g:3400},{n:"Infinity Edge",g:3400},{n:"Death's Dance",g:3300},{n:"Guardian Angel",g:3200}]},
+"Jinx":{build:[{n:"Berserker's",g:1100},{n:"Kraken Slayer",g:3400},{n:"Rapid Firecannon",g:3000},{n:"Infinity Edge",g:3400},{n:"Lord Dominik's",g:3100}]},
+"Lux":{build:[{n:"Sorc Shoes",g:1100},{n:"Luden's",g:3200},{n:"Shadowflame",g:3000},{n:"Rabadon's",g:3600},{n:"Zhonya's",g:3250}]},
+"Zed":{build:[{n:"Ionian Boots",g:950},{n:"Youmuu's",g:2800},{n:"Voltaic Cyclo",g:3000},{n:"Serylda's",g:3200},{n:"Edge of Night",g:2800}]},
+"Ahri":{build:[{n:"Sorc Shoes",g:1100},{n:"Luden's",g:3200},{n:"Shadowflame",g:3000},{n:"Rabadon's",g:3600},{n:"Banshee's",g:3100}]},
+"Thresh":{build:[{n:"Swiftness",g:1000},{n:"Locket",g:2200},{n:"Knight's Vow",g:2200},{n:"Zeke's",g:2200},{n:"Redemption",g:2300}]},
+"Lee Sin":{build:[{n:"Steelcaps",g:1100},{n:"Profane Hydra",g:3300},{n:"Black Cleaver",g:3100},{n:"Death's Dance",g:3300},{n:"GA",g:3200}]},
+"Darius":{build:[{n:"Steelcaps",g:1100},{n:"Trinity Force",g:3333},{n:"Sterak's",g:3200},{n:"Dead Man's",g:2900},{n:"Force of Nature",g:2900}]},
+"Kai'Sa":{build:[{n:"Berserker's",g:1100},{n:"Kraken Slayer",g:3400},{n:"Nashor's",g:3000},{n:"Rabadon's",g:3600},{n:"Zhonya's",g:3250}]},
+};
+function getMeta(c){for(const[k,v]of Object.entries(META))if(c.toLowerCase()===k.toLowerCase())return v;return{build:[{n:"—",g:0}]};}
+// IPC from Electron main process
+if(window.draftwise){
+  window.draftwise.onGameState(m=>handle({type:'game_state',...m}));
+  window.draftwise.onCallout(m=>handle({type:'callout',...m}));
+}
+function handle(m){
+if(m.type==='game_state'&&m.connected){
+const t=m.game_time,mins=Math.floor(t/60),secs=Math.floor(t%60);
+document.getElementById('time').textContent=`${mins}:${secs.toString().padStart(2,'0')}`;
+if(m.players&&m.players.length){
+const me=m.players[0];
+if(me&&me.champion&&me.champion!==activeChamp){activeChamp=me.champion;updateBuild(activeChamp,me);}
+if(me){
+const csm=t>60?(me.cs/(t/60)).toFixed(1):'—';
+document.getElementById('csm').textContent=csm+' cs/m';
+}}
+}else if(m.type==='callout'&&m.priority!=='none'){
+const adv=document.getElementById('advice-line');
+const badge=adv.querySelector('.badge');
+badge.className='badge '+(m.priority==='urgent'?'careful':'next');
+badge.textContent=m.priority==='urgent'?'CAREFUL':m.priority.toUpperCase();
+adv.querySelector('.text').textContent=m.callout;
+}}
+function updateBuild(champ,me){
+const mt=getMeta(champ);const container=document.getElementById('items');container.innerHTML='';
+const owned=me.items||[];
+mt.build.forEach((item,i)=>{
+const bought=owned.some(o=>o.toLowerCase().includes(item.n.split("'")[0].toLowerCase()));
+const isNext=!bought&&!mt.build.slice(0,i).some((prev,j)=>!owned.some(o=>o.toLowerCase().includes(prev.n.split("'")[0].toLowerCase())));
+const d=document.createElement('div');d.className='item';
+d.innerHTML=`<span class="num ${isNext?'active':''}">${i+1}</span><div class="box ${bought?'bought':''} ${isNext?'next':''}">${bought?'<span class="check">✓</span>':item.n.substring(0,8)}</div><div class="gold">${bought?'':item.g.toLocaleString()+'g'}</div>`;
+container.appendChild(d);
+if(isNext){document.getElementById('next-text').innerHTML=`<b>${item.n}</b> · ${item.g.toLocaleString()}g`;document.getElementById('buy-text').textContent=item.n+' · '+item.g.toLocaleString()+'g';}
+});}
+// Ready
+</script>
+</body></html>
