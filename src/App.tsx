@@ -1127,6 +1127,7 @@ export default function App() {
           </div>
         </>
         )}
+      </div>
 
       {/* Champion Picker Modal */}
       {activeSlot && (
