@@ -1,6 +1,6 @@
 const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
 const path = require('path');
-const { CoachEngine } = require('./engine.cjs');
+const { CoachEngine, CONFIG, loadConfig, saveConfig, getAvailableVoices } = require('./engine.cjs');
 
 let mainWindow = null;
 let coachOverlay = null;
@@ -137,4 +137,19 @@ ipcMain.handle('set-config', (_, key, value) => {
 });
 ipcMain.handle('get-engine-status', () => {
   return engine ? engine.getStatus() : { running: false };
+});
+ipcMain.handle('get-config', () => {
+  loadConfig();
+  return { ...CONFIG };
+});
+ipcMain.handle('save-config', (_, newConfig) => {
+  Object.assign(CONFIG, newConfig);
+  saveConfig();
+  if (engine) {
+    Object.keys(newConfig).forEach(k => engine.setConfig(k, newConfig[k]));
+  }
+  return true;
+});
+ipcMain.handle('get-voices', async () => {
+  return await getAvailableVoices();
 });

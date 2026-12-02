@@ -6,4 +6,7 @@ contextBridge.exposeInMainWorld('draftwise', {
   onStatus: (cb) => ipcRenderer.on('engine-status', (_, data) => cb(data)),
   setConfig: (key, value) => ipcRenderer.invoke('set-config', key, value),
   getStatus: () => ipcRenderer.invoke('get-engine-status'),
+  getConfig: () => ipcRenderer.invoke('get-config'),
+  saveConfig: (config) => ipcRenderer.invoke('save-config', config),
+  getVoices: () => ipcRenderer.invoke('get-voices'),
 });

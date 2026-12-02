@@ -1,11 +1,27 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { CHAMPIONS } from './data/champions';
 import type { Champion, Role } from './data/types';
 import { analyzeComp, getTopAntiCompItems, getBestRunes, getCompSummary } from './utils/compAnalysis';
 import { clsx } from 'clsx';
 
 type Side = 'blue' | 'red';
-type Screen = 'draft' | 'analysis';
+type Screen = 'draft' | 'analysis' | 'settings';
+
+// Declare the Electron IPC bridge
+declare global {
+  interface Window {
+    draftwise?: {
+      onGameState: (cb: (data: any) => void) => void;
+      onCallout: (cb: (data: any) => void) => void;
+      onStatus: (cb: (data: any) => void) => void;
+      setConfig: (key: string, value: any) => Promise<void>;
+      getStatus: () => Promise<any>;
+      getConfig: () => Promise<any>;
+      saveConfig: (config: any) => Promise<boolean>;
+      getVoices: () => Promise<string[]>;
+    };
+  }
+}
 
 const ROLES: Role[] = ['top', 'jungle', 'mid', 'adc', 'support'];
 const ROLE_LABELS: Record<Role, string> = {
@@ -514,12 +530,271 @@ function ChampionDetailPanel({ champion, enemyComp }: { champion: Champion; enem
   );
 }
 
+// ── AI Coach Status Bar ──────────────────────────────────────────────
+function CoachStatusBar({ status, latestCallout }: { status: any; latestCallout: any }) {
+  const priorityColors: Record<string, string> = {
+    urgent: 'bg-red-500 text-white animate-pulse',
+    tactical: 'bg-yellow-500 text-black',
+    strategic: 'bg-blue-500 text-white',
+  };
+
+  return (
+    <div className="card p-3 flex items-center gap-3">
+      <div className={clsx(
+        'w-2 h-2 rounded-full',
+        status?.status === 'in_game' ? 'bg-green-400 animate-pulse' :
+        status?.status === 'ready' ? 'bg-yellow-400' : 'bg-gray-500'
+      )} />
+      <span className="text-xs text-lol-parchment/60 font-display tracking-wider">
+        {status?.detail || 'AI Coach Offline'}
+      </span>
+      {latestCallout && latestCallout.priority !== 'none' && (
+        <div className={clsx(
+          'ml-auto px-3 py-1 rounded text-xs font-bold',
+          priorityColors[latestCallout.priority] || 'bg-gray-700 text-white'
+        )}>
+          {latestCallout.callout}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Settings Panel ──────────────────────────────────────────────────
+function SettingsPanel() {
+  const [apiKey, setApiKey] = useState('');
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [ttsVoice, setTtsVoice] = useState('');
+  const [ttsSpeed, setTtsSpeed] = useState(1.15);
+  const [captureInterval, setCaptureInterval] = useState(4);
+  const [voices, setVoices] = useState<string[]>([]);
+  const [saved, setSaved] = useState(false);
+  const [engineStatus, setEngineStatus] = useState<any>(null);
+
+  useEffect(() => {
+    if (window.draftwise) {
+      window.draftwise.getConfig().then((cfg: any) => {
+        if (cfg.anthropicKey) setApiKey(cfg.anthropicKey);
+        if (cfg.ttsEnabled !== undefined) setTtsEnabled(cfg.ttsEnabled);
+        if (cfg.ttsVoice !== undefined) setTtsVoice(cfg.ttsVoice);
+        if (cfg.ttsSpeed !== undefined) setTtsSpeed(cfg.ttsSpeed);
+        if (cfg.captureInterval !== undefined) setCaptureInterval(cfg.captureInterval / 1000);
+      });
+      window.draftwise.getVoices().then(setVoices);
+      window.draftwise.getStatus().then(setEngineStatus);
+    }
+  }, []);
+
+  async function handleSave() {
+    if (window.draftwise) {
+      await window.draftwise.saveConfig({
+        anthropicKey: apiKey,
+        ttsEnabled,
+        ttsVoice,
+        ttsSpeed,
+        captureInterval: captureInterval * 1000,
+      });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    }
+  }
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="card p-6 text-center relative overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-br from-lol-gold/5 via-transparent to-lol-gold/5" />
+        <div className="relative">
+          <h2 className="font-display text-2xl tracking-widest text-lol-gold text-shadow-gold">
+            AI COACH SETTINGS
+          </h2>
+          <p className="text-xs text-lol-parchment/40 mt-1">
+            Configure the live AI coaching engine
+          </p>
+        </div>
+      </div>
+
+      {/* Engine Status */}
+      <div className="card p-4">
+        <div className="flex items-center gap-3 mb-2">
+          <div className={clsx(
+            'w-3 h-3 rounded-full',
+            engineStatus?.hasApiKey ? 'bg-green-400' : 'bg-red-400'
+          )} />
+          <span className="font-display text-sm text-lol-gold tracking-wider">ENGINE STATUS</span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 text-xs text-lol-parchment/60">
+          <div>API Key: <span className={engineStatus?.hasApiKey ? 'text-green-400' : 'text-red-400'}>
+            {engineStatus?.hasApiKey ? '✓ Configured' : '✗ Not set'}
+          </span></div>
+          <div>TTS: <span className={engineStatus?.ttsEnabled ? 'text-green-400' : 'text-lol-parchment/40'}>
+            {engineStatus?.ttsEnabled ? '✓ Enabled' : '✗ Disabled'}
+          </span></div>
+          <div>In Game: <span className={engineStatus?.inGame ? 'text-green-400' : 'text-lol-parchment/40'}>
+            {engineStatus?.inGame ? '✓ Detected' : 'No'}
+          </span></div>
+          <div>Running: <span className={engineStatus?.running ? 'text-green-400' : 'text-lol-parchment/40'}>
+            {engineStatus?.running ? '✓ Active' : 'Stopped'}
+          </span></div>
+        </div>
+      </div>
+
+      {/* API Key */}
+      <div className="card p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🔑</span>
+          <span className="font-display text-sm text-lol-gold tracking-wider">ANTHROPIC API KEY</span>
+        </div>
+        <p className="text-xs text-lol-parchment/50">
+          Required for AI coaching. Get yours at{' '}
+          <span className="text-lol-blue">console.anthropic.com</span>
+        </p>
+        <input
+          type="password"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder="sk-ant-..."
+          className="w-full bg-lol-bg-3 border border-lol-border rounded px-3 py-2 text-sm text-lol-parchment placeholder:text-lol-parchment/30 focus:border-lol-gold focus:outline-none"
+        />
+      </div>
+
+      {/* TTS Settings */}
+      <div className="card p-4 space-y-4">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🔊</span>
+          <span className="font-display text-sm text-lol-gold tracking-wider">VOICE CALLOUTS</span>
+        </div>
+
+        {/* Enable/Disable TTS */}
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm text-lol-parchment">AI Voice Callouts</p>
+            <p className="text-xs text-lol-parchment/40">Speak coaching advice through your headset</p>
+          </div>
+          <button
+            onClick={() => setTtsEnabled(!ttsEnabled)}
+            className={clsx(
+              'w-12 h-6 rounded-full transition-all relative',
+              ttsEnabled ? 'bg-lol-gold' : 'bg-lol-bg-3 border border-lol-border'
+            )}
+          >
+            <div className={clsx(
+              'w-5 h-5 rounded-full bg-white absolute top-0.5 transition-all',
+              ttsEnabled ? 'left-6' : 'left-0.5'
+            )} />
+          </button>
+        </div>
+
+        {/* Voice Selector */}
+        {ttsEnabled && (
+          <>
+            <div>
+              <p className="text-sm text-lol-parchment mb-1.5">Voice</p>
+              <select
+                value={ttsVoice}
+                onChange={(e) => setTtsVoice(e.target.value)}
+                className="w-full bg-lol-bg-3 border border-lol-border rounded px-3 py-2 text-sm text-lol-parchment focus:border-lol-gold focus:outline-none"
+              >
+                <option value="">System Default</option>
+                {voices.map(v => (
+                  <option key={v} value={v}>{v}</option>
+                ))}
+              </select>
+              <p className="text-xs text-lol-parchment/30 mt-1">
+                {voices.length === 0
+                  ? 'Voice list loads when running in Electron'
+                  : `${voices.length} voices available`}
+              </p>
+            </div>
+
+            {/* Speed */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-sm text-lol-parchment">Speech Speed</p>
+                <span className="text-xs text-lol-gold font-mono">{ttsSpeed.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.05"
+                value={ttsSpeed}
+                onChange={(e) => setTtsSpeed(parseFloat(e.target.value))}
+                className="w-full accent-lol-gold"
+              />
+              <div className="flex justify-between text-[10px] text-lol-parchment/30">
+                <span>Slow</span>
+                <span>Normal</span>
+                <span>Fast</span>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* AI Analysis */}
+      <div className="card p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🧠</span>
+          <span className="font-display text-sm text-lol-gold tracking-wider">AI ANALYSIS</span>
+        </div>
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <p className="text-sm text-lol-parchment">Screenshot Interval</p>
+            <span className="text-xs text-lol-gold font-mono">{captureInterval}s</span>
+          </div>
+          <input
+            type="range"
+            min="2"
+            max="10"
+            step="1"
+            value={captureInterval}
+            onChange={(e) => setCaptureInterval(parseInt(e.target.value))}
+            className="w-full accent-lol-gold"
+          />
+          <div className="flex justify-between text-[10px] text-lol-parchment/30">
+            <span>2s (faster, more API cost)</span>
+            <span>10s (slower, cheaper)</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Save Button */}
+      <button
+        onClick={handleSave}
+        className={clsx(
+          'w-full py-3 rounded font-display tracking-widest text-sm transition-all',
+          saved
+            ? 'bg-green-600 text-white'
+            : 'btn-gold hover:shadow-lg hover:shadow-lol-gold/20'
+        )}
+      >
+        {saved ? '✓ SAVED' : 'SAVE SETTINGS'}
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
   const [bluePicks, setBluePicks] = useState<Array<Champion | null>>(Array(5).fill(null));
   const [redPicks, setRedPicks] = useState<Array<Champion | null>>(Array(5).fill(null));
   const [activeSlot, setActiveSlot] = useState<{ side: Side; index: number } | null>(null);
   const [selectedChamp, setSelectedChamp] = useState<Champion | null>(null);
   const [yourSide, setYourSide] = useState<Side>('blue');
+  const [screen, setScreen] = useState<Screen>('draft');
+  const [coachStatus, setCoachStatus] = useState<any>(null);
+  const [latestCallout, setLatestCallout] = useState<any>(null);
+
+  // Listen for engine events
+  useEffect(() => {
+    if (window.draftwise) {
+      window.draftwise.onStatus((data: any) => setCoachStatus(data));
+      window.draftwise.onCallout((data: any) => {
+        setLatestCallout(data);
+        setTimeout(() => setLatestCallout(null), 5000);
+      });
+    }
+  }, []);
 
   const yourPicks = yourSide === 'blue' ? bluePicks : redPicks;
   const enemyPicks = yourSide === 'blue' ? redPicks : bluePicks;
@@ -610,11 +885,32 @@ export default function App() {
               onClick={() => { setBluePicks(Array(5).fill(null)); setRedPicks(Array(5).fill(null)); setSelectedChamp(null); }}
               className="btn-ghost text-xs"
             >Reset</button>
+            <div className="w-px h-5 bg-lol-border" />
+            <button
+              onClick={() => setScreen(screen === 'settings' ? 'draft' : 'settings')}
+              className={clsx(
+                'px-3 py-1 text-xs font-display tracking-wider rounded border transition-all',
+                screen === 'settings'
+                  ? 'border-lol-gold bg-lol-gold-dark/30 text-lol-gold'
+                  : 'border-lol-border text-lol-parchment/50 hover:border-lol-gold/50 hover:text-lol-gold',
+              )}
+            >⚙️ AI Coach</button>
           </div>
         </div>
       </nav>
 
       <div className="max-w-7xl mx-auto px-4 py-6">
+        {/* AI Coach Status Bar */}
+        {window.draftwise && (
+          <div className="mb-4">
+            <CoachStatusBar status={coachStatus} latestCallout={latestCallout} />
+          </div>
+        )}
+
+        {/* Settings Screen */}
+        {screen === 'settings' ? (
+          <SettingsPanel />
+        ) : (
         <div className="grid grid-cols-12 gap-4">
 
           {/* ─── BLUE SIDE ─── */}
@@ -829,6 +1125,9 @@ export default function App() {
           </div>
         </div>
       </div>
+
+        {/* end of grid+ternary else branch */}
+        )}
 
       {/* Champion Picker Modal */}
       {activeSlot && (

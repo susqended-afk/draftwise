@@ -15,12 +15,14 @@ const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// Config — user edits this in settings
+// Config — user edits in the Settings panel
 let CONFIG = {
   anthropicKey: '',
   captureInterval: 4000,     // ms between AI screenshots
   pollInterval: 1000,        // ms between game client polls
   ttsEnabled: true,
+  ttsVoice: '',              // empty = system default; name like "Microsoft David", "Microsoft Zira"
+  ttsSpeed: 1.15,            // speech rate multiplier
   cooldowns: { urgent: 3000, tactical: 10000, strategic: 30000 },
 };
 
@@ -274,16 +276,35 @@ try {
 
 function speak(text) {
   if (!CONFIG.ttsEnabled || !text || text === '...') return;
+  const voice = CONFIG.ttsVoice || null;
+  const speed = CONFIG.ttsSpeed || 1.15;
   if (say) {
-    say.speak(text, null, 1.15);
+    say.speak(text, voice, speed);
   } else {
     // Fallback: Windows SAPI via PowerShell
     if (process.platform === 'win32') {
-      const escaped = text.replace(/"/g, '\\"');
-      exec(`powershell -Command "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('${escaped}')"`,
+      const escaped = text.replace(/'/g, "''");
+      const voiceLine = voice
+        ? `$s.SelectVoice('${voice}');`
+        : '';
+      exec(`powershell -Command "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ${voiceLine} $s.Rate=${Math.round((speed - 1) * 10)}; $s.Speak('${escaped}')"`,
         { timeout: 10000 });
     }
   }
+}
+
+function getAvailableVoices() {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      exec(`powershell -Command "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"`,
+        { timeout: 5000 }, (err, stdout) => {
+          if (err) return resolve([]);
+          resolve(stdout.trim().split('\n').filter(Boolean).map(v => v.trim()));
+        });
+    } else {
+      resolve([]);
+    }
+  });
 }
 
 // ── Main Engine ──────────────────────────────────────────────────────
@@ -383,4 +404,4 @@ class CoachEngine {
   }
 }
 
-module.exports = { CoachEngine, CONFIG, loadConfig, saveConfig, CONFIG_PATH };
+module.exports = { CoachEngine, CONFIG, loadConfig, saveConfig, CONFIG_PATH, getAvailableVoices };
