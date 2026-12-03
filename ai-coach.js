@@ -1,15 +1,12 @@
 // AI Coach: watches your screen + game data via Claude Vision and speaks callouts.
-// Plugs into the existing LiveGame data stream. No new npm packages needed at runtime:
-// screenshot-desktop is optional (graceful fallback), and TTS uses Windows SAPI via PowerShell.
+// Plugs into the existing LiveGame data stream. Uses Electron's built-in desktopCapturer
+// for screenshots (no npm packages needed) and Windows SAPI for TTS.
 
 const https = require('https');
 const { exec } = require('child_process');
-const fs = require('fs');
-const path = require('path');
 const { EventEmitter } = require('events');
-
-let screenshotDesktop = null;
-try { screenshotDesktop = require('screenshot-desktop'); } catch {}
+let desktopCapturer = null;
+try { desktopCapturer = require('electron').desktopCapturer; } catch {}
 
 const SYSTEM_PROMPT = `You are a high-elo League of Legends coach watching a live game through screenshots and structured game data. Give short, sharp callouts like a duo partner in voice comms.
 
@@ -119,8 +116,9 @@ class AICoach extends EventEmitter {
       };
 
       this.emit('status', { active: true, text: 'Testing AI Coach...' });
-      const result = await this._askClaude(fakeGame, screenshot);
-      if (!result) return { ok: false, error: 'No response from Claude — check your API key' };
+      const result = await this._askAI(fakeGame, screenshot);
+      if (!result) return { ok: false, error: 'No response — unknown error' };
+      if (result._error) return { ok: false, error: result._error };
 
       this.speak(result.callout);
       this.emit('callout', result);
@@ -139,8 +137,8 @@ class AICoach extends EventEmitter {
 
     try {
       const screenshot = await this._capture();
-      const result = await this._askClaude(this._latestGame, screenshot);
-      if (!result || result.priority === 'none') return;
+      const result = await this._askAI(this._latestGame, screenshot);
+      if (!result || result._error || result.priority === 'none') return;
 
       // Cooldown check
       const cd = this._cooldowns[result.priority] || 5000;
@@ -155,49 +153,66 @@ class AICoach extends EventEmitter {
   }
 
   async _capture() {
-    if (!screenshotDesktop) return null;
+    if (!desktopCapturer) return null;
     try {
-      const buf = await screenshotDesktop({ format: 'jpg' });
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 1920, height: 1080 },
+      });
+      if (!sources || !sources.length) return null;
+      const img = sources[0].thumbnail;
+      const buf = img.toJPEG(70);
       return buf.toString('base64');
     } catch { return null; }
   }
 
-  async _askClaude(game, screenBase64) {
-    if (!this._apiKey) return null;
-    const content = [];
+  async _askAI(game, screenBase64) {
+    if (!this._apiKey) return { _error: 'No API key configured' };
+
+    const prompt = `${SYSTEM_PROMPT}\n\nLIVE GAME DATA:\n${this._formatGame(game)}\n\nWhat's your callout? JSON only.`;
+
+    // Use Google Gemini (free tier: 15 req/min, vision supported)
+    const parts = [];
     if (screenBase64) {
-      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: screenBase64 } });
+      parts.push({ inlineData: { mimeType: 'image/jpeg', data: screenBase64 } });
     }
-    content.push({ type: 'text', text: `LIVE GAME DATA:\n${this._formatGame(game)}\n\nWhat's your callout? JSON only.` });
+    parts.push({ text: prompt });
+
+    const payload = JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: { maxOutputTokens: 200, temperature: 0.3 },
+    });
+
+    const apiPath = `/v1beta/models/gemini-2.0-flash:generateContent?key=${this._apiKey}`;
 
     return new Promise((resolve) => {
-      const payload = JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 200,
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content }],
-      });
       const req = https.request({
-        hostname: 'api.anthropic.com',
-        path: '/v1/messages',
+        hostname: 'generativelanguage.googleapis.com',
+        path: apiPath,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': this._apiKey,
-          'anthropic-version': '2023-06-01',
-        },
+        headers: { 'Content-Type': 'application/json' },
       }, (res) => {
         let body = '';
         res.on('data', (c) => body += c);
         res.on('end', () => {
           try {
             const data = JSON.parse(body);
-            const text = (data.content?.[0]?.text || '').replace(/```json?\n?/g, '').replace(/```/g, '').trim();
+            if (data.error) {
+              resolve({ _error: `API error: ${data.error.message || JSON.stringify(data.error)}` });
+              return;
+            }
+            const text = (data.candidates?.[0]?.content?.parts?.[0]?.text || '').replace(/```json?\n?/g, '').replace(/```/g, '').trim();
+            if (!text) {
+              resolve({ _error: `Empty response: ${body.slice(0, 200)}` });
+              return;
+            }
             resolve(JSON.parse(text));
-          } catch { resolve(null); }
+          } catch (e) {
+            resolve({ _error: `Parse error: ${e.message} — raw: ${body.slice(0, 200)}` });
+          }
         });
       });
-      req.on('error', () => resolve(null));
+      req.on('error', (e) => resolve({ _error: `Network error: ${e.message}` }));
       req.write(payload);
       req.end();
     });
