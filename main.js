@@ -24,7 +24,6 @@ const { champProfile, damageTypeOf } = require('./advisor');
 const { gameWindowRect } = require('./gamewindow');
 const { skillPlan, nextSkill } = require('./skills');
 const { previewGame } = require('./preview');
-const { AICoach, getAvailableVoices } = require('./ai-coach');
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));
@@ -48,13 +47,6 @@ const DEFAULTS = {
   riotKey: '', // encrypted with Windows' data protection when available
   lpGoal: 0, // LP to win this session (0 = no goal)
   overlayPos: {}, // where each overlay widget was dragged to: { build: { dx, dy }, skills: { dx, dy } }
-  // AI Coach
-  aiCoachEnabled: false,
-  aiCoachKey: '', // Anthropic API key
-  aiCoachTts: true,
-  aiCoachVoice: '',
-  aiCoachSpeed: 1.15,
-  aiCoachInterval: 4000, // ms between screen captures
 };
 const OVERLAY_HOTKEY = 'CommandOrControl+Shift+D'; // compact -> expanded -> hidden
 const MOVE_HOTKEY = 'CommandOrControl+Shift+M'; // move overlays on/off
@@ -77,7 +69,6 @@ let queries = createQueries(null);
 let personal = null; // your own games, from the client's match history
 let opgg = null; // current-patch builds and matchups
 let session = null; // LP per ranked game and how this session is going
-const aiCoach = new AICoach();
 
 function loadConfig() {
   try {
@@ -946,7 +937,6 @@ live.on('data', (game) => {
   if (previewTimer) stopPreview(); // a real game beats the preview
   startTrackingGameWindow();
   onGameData(game);
-  aiCoach.onGameData(game);
 });
 live.on('end', () => {
   cs10 = null;
@@ -954,7 +944,6 @@ live.on('end', () => {
   stopTrackingGameWindow();
   overlayMode = 'compact';
   publishAdvice(null);
-  aiCoach.onGameEnd();
 });
 
 async function startPreview() {
@@ -1549,25 +1538,6 @@ ipcMain.handle('shell:external', (_e, url) => {
   if (/^https:\/\//i.test(url)) shell.openExternal(url);
 });
 
-// ---- AI Coach IPC ----
-aiCoach.on('callout', (c) => send('ai:callout', c));
-aiCoach.on('status', (s) => send('ai:status', s));
-
-ipcMain.handle('ai:status', () => aiCoach.status());
-ipcMain.handle('ai:configure', (_e, opts) => {
-  aiCoach.configure(opts);
-  // Persist to config
-  if (opts.apiKey !== undefined) config.aiCoachKey = opts.apiKey;
-  if (opts.enabled !== undefined) config.aiCoachEnabled = opts.enabled;
-  if (opts.ttsEnabled !== undefined) config.aiCoachTts = opts.ttsEnabled;
-  if (opts.ttsVoice !== undefined) config.aiCoachVoice = opts.ttsVoice;
-  if (opts.ttsSpeed !== undefined) config.aiCoachSpeed = opts.ttsSpeed;
-  if (opts.captureInterval !== undefined) config.aiCoachInterval = opts.captureInterval;
-  saveConfig();
-});
-ipcMain.handle('ai:voices', () => getAvailableVoices());
-ipcMain.handle('ai:test', () => aiCoach.test());
-
 app.whenReady().then(() => {
   loadConfig();
   dd = createDataDragon(path.join(app.getPath('userData'), 'ddragon'));
@@ -1585,15 +1555,6 @@ app.whenReady().then(() => {
   });
   refreshQueries();
   // Initialize AI coach from saved config
-  aiCoach.configure({
-    apiKey: config.aiCoachKey,
-    enabled: config.aiCoachEnabled,
-    ttsEnabled: config.aiCoachTts,
-    ttsVoice: config.aiCoachVoice,
-    ttsSpeed: config.aiCoachSpeed,
-    captureInterval: config.aiCoachInterval,
-  });
-
   createWindow();
   lcu.start();
   live.start();

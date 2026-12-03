@@ -285,30 +285,6 @@
           </div>
 
           <div class="set-card glass">
-            <h3>AI Coach</h3>
-            <label class="toggle-row"><span><b>Enable AI Coach</b><small>Watches your screen and game data with Claude AI, then speaks callouts through your headset — gank warnings, jungle tracking, map awareness, objective timing.</small></span><input type="checkbox" class="toggle" id="aiCoachEnabled" /></label>
-            <label class="toggle-row"><span><b>Voice callouts</b><small>Speak coaching advice out loud. Turn off to get callouts on screen only.</small></span><input type="checkbox" class="toggle" id="aiCoachTts" /></label>
-            <div class="toggle-row">
-              <span><b>Voice</b><small>Pick a Windows voice for the callouts.</small></span>
-              <select id="aiCoachVoice" style="width:180px;background:#171a1f;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:6px 10px;font-size:13px;color:#ededf0;outline:none;-webkit-appearance:none"></select>
-            </div>
-            <div class="toggle-row">
-              <span><b>Speech speed</b><small>How fast the voice speaks.</small></span>
-              <div class="row" style="gap:8px;align-items:center"><input type="range" id="aiCoachSpeed" min="0.5" max="2.0" step="0.05" style="width:120px;accent-color:#36d1c4" /><span id="aiCoachSpeedLabel" class="legal" style="min-width:32px">1.15x</span></div>
-            </div>
-            <div class="toggle-row">
-              <span><b>Analysis interval</b><small>How often the AI screenshots your game (lower = faster callouts, higher API cost).</small></span>
-              <div class="row" style="gap:8px;align-items:center"><input type="range" id="aiCoachInterval" min="2000" max="10000" step="1000" style="width:120px;accent-color:#36d1c4" /><span id="aiCoachIntervalLabel" class="legal" style="min-width:24px">4s</span></div>
-            </div>
-            <div class="toggle-row">
-              <span><b>Gemini API key (free)</b><small>Get one free at aistudio.google.com/apikey — no credit card needed</small></span>
-              <input type="password" id="aiCoachKey" placeholder="AIza..." style="width:220px;background:#171a1f;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:6px 10px;font-size:13px;color:#ededf0;outline:none" />
-            </div>
-            <div class="row" style="gap:8px"><button type="button" class="btn btn-accent" id="aiCoachSave">Save AI settings</button><button type="button" class="btn" id="aiCoachTest">🎯 Test AI Coach</button></div>
-            <div id="aiCoachStatus" class="legal" style="margin-top:4px"></div>
-          </div>
-
-          <div class="set-card glass">
             <h3>Appearance</h3>
             <div class="swatches" id="swatches"></div>
             <label class="toggle-row"><span><b>Reduce motion</b><small>Turn off the animated background and transitions.</small></span><input type="checkbox" class="toggle" data-setting="reduceMotion" /></label>
