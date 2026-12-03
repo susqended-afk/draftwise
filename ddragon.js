@@ -47,6 +47,25 @@ function createDataDragon(cacheRoot) {
     return version;
   }
 
+  // Asks Riot again which patch is live. Returns true when it changed since the last look, so the
+  // app can pick up a new patch without being restarted.
+  async function refreshVersion() {
+    const before = version;
+    let latest;
+    try {
+      latest = (await getJson(`${CDN}/api/versions.json`))[0];
+    } catch {
+      return false; // offline: keep what we have
+    }
+    if (!latest || latest === before) return false;
+    version = latest;
+    try {
+      fs.mkdirSync(cacheRoot, { recursive: true });
+      fs.writeFileSync(path.join(cacheRoot, 'version.txt'), version);
+    } catch {}
+    return !!before;
+  }
+
   async function cached(name, url) {
     const v = await latestVersion();
     const key = `${v}:${name}`;
@@ -165,7 +184,7 @@ function createDataDragon(cacheRoot) {
     };
   }
 
-  return { bundle, champion, itemData, latestVersion };
+  return { bundle, champion, itemData, latestVersion, refreshVersion };
 }
 
 module.exports = { createDataDragon, CDN };

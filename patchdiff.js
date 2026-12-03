@@ -130,11 +130,12 @@ const stripLines = (html) => String(html || '')
 const shape = (l) => l.replace(/[\d.]+/g, '#');
 const firstNum = (l) => Number((l.match(/[\d.]+/) || [])[0]);
 
-function itemChanges(a, b) {
+// Line-by-line comparison of two descriptions: a line whose numbers changed is a value change,
+// anything else is a line that was added or removed.
+function textChanges(nowHtml, beforeHtml) {
   const changes = [];
-  if (a.gold.total !== b.gold.total) changes.push({ label: 'Cost', from: `${b.gold.total}g`, to: `${a.gold.total}g`, dir: a.gold.total < b.gold.total ? 'buff' : 'nerf' });
-  const la = stripLines(a.description);
-  const lb = stripLines(b.description);
+  const la = stripLines(nowHtml);
+  const lb = stripLines(beforeHtml);
   const added = la.filter((l) => !lb.includes(l));
   const removed = lb.filter((l) => !la.includes(l));
   for (const l of added) {
@@ -151,27 +152,93 @@ function itemChanges(a, b) {
   return changes;
 }
 
+function itemChanges(a, b) {
+  const changes = [];
+  if (a.gold.total !== b.gold.total) changes.push({ label: 'Cost', from: `${b.gold.total}g`, to: `${a.gold.total}g`, dir: a.gold.total < b.gold.total ? 'buff' : 'nerf' });
+  return [...changes, ...textChanges(a.description, b.description)];
+}
+
+// Runes: Data Dragon only has their text, so a change shows as the line before and after.
+function runeChanges(now, before) {
+  const flat = (styles) => {
+    const out = {};
+    for (const s of styles || []) for (const slot of s.slots || []) for (const r of slot.runes || []) out[r.id] = { name: r.name, text: r.longDesc || r.shortDesc || '' };
+    return out;
+  };
+  const a = flat(now);
+  const b = flat(before);
+  const out = {};
+  for (const [id, r] of Object.entries(a)) {
+    const old = b[id];
+    // One sentence per line, so only the sentence that changed is shown. Whether a reworded rune
+    // got better or worse can't be read from its text, so these are never called buffs or nerfs.
+    const lines = (t) => String(t).replace(/([.!?])\s+(?=[A-Z<])/g, '$1<br>');
+    const changes = old
+      ? textChanges(lines(r.text), lines(old.text)).map((c) => ({ ...c, dir: 'neutral', label: c.from && c.to ? 'Changed' : c.to ? 'Added' : 'Removed' }))
+      : [{ label: 'New rune', from: '', to: '', dir: 'neutral' }];
+    if (changes.length) out[id] = { name: r.name, verdict: old ? 'adjusted' : 'new', changes };
+  }
+  return out;
+}
+
+// Summoner spells: cooldown and text.
+function spellChanges(now, before) {
+  const out = {};
+  const old = Object.fromEntries(Object.values(before?.data || {}).map((s) => [s.key, s]));
+  for (const s of Object.values(now?.data || {})) {
+    if (!(s.modes || []).includes('CLASSIC')) continue;
+    const t = old[s.key];
+    const changes = [];
+    if (!t) changes.push({ label: 'New summoner spell', from: '', to: '', dir: 'neutral' });
+    else {
+      if (s.cooldownBurn !== t.cooldownBurn) changes.push({ label: 'Cooldown', from: `${t.cooldownBurn}s`, to: `${s.cooldownBurn}s`, dir: sum(s.cooldown) < sum(t.cooldown) ? 'buff' : 'nerf' });
+      changes.push(...textChanges(s.description, t.description));
+    }
+    if (changes.length) out[s.key] = { name: s.name, verdict: t ? verdict(changes) : 'new', changes };
+  }
+  return out;
+}
+
+const short = (v) => String(v).split('.').slice(0, 2).join('.');
+const RETRY_PARTIAL = 2 * 60 * 60 * 1000;
+const MAX_TRIES = 24;
+
 function createPatchDiff(cacheRoot) {
   let pending = null;
   let result = null;
 
   async function compute() {
     const versions = await json(`${DD}/api/versions.json`);
-    const [cur, prev] = versions;
-    const file = path.join(cacheRoot, cur, 'patchdiff-v1.json'); // bump when the output changes
+    const cur = versions[0];
+    // Compare with the last version of the previous patch. A hotfix (16.23.2 after 16.23.1) is the
+    // same patch: comparing those two would hide everything the patch itself changed.
+    const prev = versions.find((v) => short(v) !== short(cur)) || versions[1];
+    const file = path.join(cacheRoot, cur, 'patchdiff-v2.json'); // bump when the output changes
+    let tries = 0;
     if (fs.existsSync(file)) {
-      try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+      try {
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        // A partial result (ability numbers weren't published yet) is only good for a while. After
+        // two days of looking it is kept as it is.
+        if (!saved.partial || Date.now() - saved.at < RETRY_PARTIAL || (saved.tries || 0) >= MAX_TRIES) return saved;
+        tries = saved.tries || 0;
+      } catch {}
     }
-    const [fa, fb, ia, ib] = await Promise.all([
+    const [fa, fb, ia, ib, ra, rb, sa, sb] = await Promise.all([
       json(`${DD}/cdn/${cur}/data/en_US/championFull.json`),
       json(`${DD}/cdn/${prev}/data/en_US/championFull.json`),
       json(`${DD}/cdn/${cur}/data/en_US/item.json`),
       json(`${DD}/cdn/${prev}/data/en_US/item.json`),
+      json(`${DD}/cdn/${cur}/data/en_US/runesReforged.json`).catch(() => null),
+      json(`${DD}/cdn/${prev}/data/en_US/runesReforged.json`).catch(() => null),
+      json(`${DD}/cdn/${cur}/data/en_US/summoner.json`).catch(() => null),
+      json(`${DD}/cdn/${prev}/data/en_US/summoner.json`).catch(() => null),
     ]);
-    const short = (v) => v.split('.').slice(0, 2).join('.');
     const champions = {};
     const ids = Object.keys(fa.data);
     const queue = ids.slice();
+    let compared = 0;
+    let noValues = 0; // champions whose ability numbers for the new patch couldn't be read
     const worker = async () => {
       for (let id = queue.shift(); id; id = queue.shift()) {
         const a = fa.data[id];
@@ -185,6 +252,8 @@ function createPatchDiff(cacheRoot) {
           json(`${CD}/${short(cur)}/game/data/characters/${low}/${low}.bin.json`).catch(() => null),
           json(`${CD}/${short(prev)}/game/data/characters/${low}/${low}.bin.json`).catch(() => null),
         ]);
+        compared++;
+        if (!binA) noValues++;
         const changes = champChanges(id, a, b, binA, binB);
         if (changes.length) champions[a.key] = { id, name: a.name, verdict: verdict(changes), changes };
       }
@@ -197,7 +266,12 @@ function createPatchDiff(cacheRoot) {
       const changes = b ? itemChanges(a, b) : [{ label: 'New item', from: '', to: '', dir: 'neutral' }];
       if (changes.length) items[id] = { name: a.name, verdict: b ? verdict(changes) : 'new', changes };
     }
-    const out = { version: cur, previous: prev, patch: short(cur), champions, items, at: Date.now() };
+    const runes = ra && rb ? runeChanges(ra, rb) : {};
+    const spells = sa && sb ? spellChanges(sa, sb) : {};
+    // The game files for a new patch can appear a little after the patch itself. Until then the
+    // ability numbers can't be compared: say so, and look again later instead of keeping the gap.
+    const partial = compared > 0 && noValues / compared > 0.5;
+    const out = { version: cur, previous: prev, patch: short(cur), champions, items, runes, spells, partial, tries: tries + 1, at: Date.now() };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(out));
     return out;
@@ -205,11 +279,17 @@ function createPatchDiff(cacheRoot) {
 
   return {
     get() {
-      if (result) return Promise.resolve(result);
-      if (!pending) pending = compute().then((r) => (result = r), (err) => { pending = null; throw err; });
+      if (result && !(result.partial && (result.tries || 0) < MAX_TRIES && Date.now() - result.at >= RETRY_PARTIAL)) return Promise.resolve(result);
+      if (!pending) pending = compute().then((r) => { pending = null; return (result = r); }, (err) => { pending = null; throw err; });
       return pending;
+    },
+    // What's in memory right now, without starting any work.
+    peek: () => result,
+    // A new patch arrived (or it's time to look again): forget the answer and work it out afresh.
+    reset() {
+      result = null;
     },
   };
 }
 
-module.exports = { createPatchDiff, champChanges, itemChanges, direction };
+module.exports = { createPatchDiff, champChanges, itemChanges, runeChanges, spellChanges, textChanges, direction };

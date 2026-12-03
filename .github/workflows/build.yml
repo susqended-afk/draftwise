@@ -1,15 +1,13 @@
 name: Build and Release
 
+# Builds the Windows installer and publishes it as a GitHub release. Installed copies of DraftWise
+# find the release and update themselves. The version comes from package.json and the release
+# notes from .github/release-notes.md, so a release can never be mislabelled.
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version to release (e.g. 0.39.0)'
-        required: true
-        default: '0.39.0'
 
 permissions:
   contents: write
@@ -22,31 +20,44 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+
+      - name: Read version
+        id: v
+        shell: bash
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "title=$(head -n 1 .github/release-notes.md | sed 's/^# *//')" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: npm install
 
-      - name: Build Electron
+      - name: Check the app's code
+        shell: bash
+        run: for f in *.js renderer/*.js; do node --check "$f"; done
+
+      - name: Build installer
         run: npx electron-builder --win --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create release and upload
+      - name: Check installer and update file
+        shell: bash
+        run: |
+          test -f "dist/Draftwise-Setup-${{ steps.v.outputs.version }}.exe"
+          grep -q "version: ${{ steps.v.outputs.version }}" dist/latest.yml
+          grep -q "Draftwise-Setup-${{ steps.v.outputs.version }}.exe" dist/latest.yml
+          npx --yes @electron/asar list dist/win-unpacked/resources/app.asar > asar.txt
+          for f in /main.js /renderer/app.js /renderer/redesign.css /renderer/fonts/sofia-sans-latin-wght-normal.woff2 /node_modules/electron-updater/package.json; do grep -qxF "$f" asar.txt || grep -qF "$(echo "$f" | tr / '\\')" asar.txt || { echo "missing from the app: $f"; exit 1; }; done
+
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name != 'main' && github.ref_name || format('v{0}', github.event.inputs.version) }}
-          name: ${{ github.ref_name != 'main' && github.ref_name || format('v{0}', github.event.inputs.version) }}
-          body: |
-            ## DraftWise v0.39.0 — AI Coaching Engine
-
-            ### New Features
-            - Live AI coach (Claude Vision) watches your screen + game data
-            - Voice callouts for ganks, jungle tracking, map awareness, deaths, objectives
-            - TTS with voice selection and speed control
-            - Settings panel for API key, TTS, analysis interval
-            - In-game overlays (INSERT to toggle): build path + skill order
+          tag_name: v${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: v${{ steps.v.outputs.version }} - ${{ steps.v.outputs.title }}
+          body_path: .github/release-notes.md
           files: |
-            dist/*.exe
-            dist/*.yml
-            dist/*.blockmap
+            dist/Draftwise-Setup-${{ steps.v.outputs.version }}.exe
+            dist/Draftwise-Setup-${{ steps.v.outputs.version }}.exe.blockmap
+            dist/latest.yml

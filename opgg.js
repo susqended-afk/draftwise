@@ -105,6 +105,13 @@ class OPGG {
     this.session = null;
     this.memory = new Map();
     this.inflight = new Map();
+    this.since = 0; // answers saved before this moment are ignored (see clear)
+  }
+
+  // A new patch: everything fetched before now describes the old one.
+  clear() {
+    this.memory.clear();
+    this.since = Date.now();
   }
 
   async post(body) {
@@ -154,11 +161,11 @@ class OPGG {
   async cached(name, args) {
     const key = crypto.createHash('sha1').update(name + JSON.stringify(args)).digest('hex').slice(0, 20);
     const mem = this.memory.get(key);
-    if (mem && Date.now() - mem.at < TTL) return mem.value;
+    if (mem && Date.now() - mem.at < TTL && mem.at >= this.since) return mem.value;
     const file = path.join(this.dir, `${key}.json`);
     try {
       const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Date.now() - disk.at < TTL) {
+      if (Date.now() - disk.at < TTL && disk.at >= this.since) {
         this.memory.set(key, disk);
         return disk.value;
       }
@@ -313,11 +320,15 @@ function bestStart(variants) {
   return { starter: list.reduce((a, b) => (score(b) > score(a) ? b : a)), pet: null, pets: [] };
 }
 
+// OP.GG answers some fields with one entry and others with a list of them, most popular first.
+const first = (x) => (Array.isArray(x) ? x[0] || null : x || null);
+const list = (x) => (Array.isArray(x) ? x : x ? [x] : []);
+
 function buildFromGuide(g, tierLabel = 'Emerald+') {
   const d = g?.data;
   if (!d) return null;
-  const core = bestCore(d.core_items);
-  const popular = (d.core_items || [])[0];
+  const core = bestCore(list(d.core_items));
+  const popular = list(d.core_items)[0];
   const slots = {};
   for (const s of d.single_items || []) slots[s.depth] = (s.items || []).filter((x) => x.ids?.length === 1).map(option);
   const opp = d.counters?.find((c) => String(c.champion_name).toLowerCase() === String(g.opponent_champion).toLowerCase());
@@ -329,12 +340,12 @@ function buildFromGuide(g, tierLabel = 'Emerald+') {
     core: core ? core.ids : [],
     coreGames: core ? core.play : 0,
     coreWin: core && core.play ? core.win / core.play : null,
-    boots: (d.boots || []).map(option),
+    boots: list(d.boots).filter((x) => x.ids?.length).map(option),
     slots,
-    skills: d.skills?.[0] ? { order: d.skills[0].order.join(''), games: d.skills[0].play, winRate: d.skills[0].win / d.skills[0].play } : null,
-    runes: d.runes?.[0] || null,
-    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(d.starter_items)),
-    spells: d.summoner_spells?.[0] || null,
+    skills: first(d.skills)?.order ? { order: first(d.skills).order.join(''), games: first(d.skills).play, winRate: first(d.skills).play ? first(d.skills).win / first(d.skills).play : 0 } : null,
+    runes: first(d.runes),
+    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(list(d.starter_items))),
+    spells: first(d.summoner_spells),
     gameLengths: d.game_lengths || [],
     popularCore: popular && core && popular.ids.join() !== core.ids.join() ? popular.ids : null,
     tip: d.opponent_champion_tip || '',
@@ -345,7 +356,9 @@ function buildFromGuide(g, tierLabel = 'Emerald+') {
 
 function buildFromAnalysis(a, tierLabel = 'Emerald+') {
   if (!a) return null;
-  const core = a.core_items;
+  const core = Array.isArray(a.core_items) ? bestCore(a.core_items) : a.core_items;
+  const skills = first(a.skills);
+  const boots = list(a.boots);
   const slots = {};
   (core?.ids || []).forEach((id, i) => (slots[i + 1] = [{ id, pick: core.pick_rate || 0, win: core.play ? core.win / core.play : 0, games: core.play || 0 }]));
   ['fourth_items', 'fifth_items', 'sixth_items'].forEach((k, i) => (slots[i + 4] = (a[k] || []).map(option)));
@@ -358,11 +371,11 @@ function buildFromAnalysis(a, tierLabel = 'Emerald+') {
     core: core?.ids || [],
     coreGames: core?.play || 0,
     coreWin: core?.play ? core.win / core.play : null,
-    boots: a.boots ? [option(a.boots)] : [],
+    boots: boots.filter((x) => x.ids?.length).map(option),
     slots,
-    skills: a.skills?.order ? { order: a.skills.order.join(''), games: a.skills.play, winRate: a.skills.win / a.skills.play } : null,
-    runes: a.runes || null,
-    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(a.starter_items ? [a.starter_items] : [])),
+    skills: skills?.order ? { order: skills.order.join(''), games: skills.play, winRate: skills.play ? skills.win / skills.play : 0 } : null,
+    runes: first(a.runes),
+    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(list(a.starter_items))),
   };
 }
 
@@ -371,3 +384,5 @@ module.exports.bestCore = bestCore;
 module.exports.bestStart = bestStart;
 module.exports.PETS = PETS;
 module.exports.buildFromAnalysis = buildFromAnalysis;
+module.exports.first = first;
+module.exports.list = list;

@@ -7,7 +7,7 @@ const { createPatchDiff } = require('./patchdiff');
 const { winChance } = require('./winchance');
 const { LiveGame } = require('./livegame');
 const { prepareItems, advise, laneOf } = require('./advisor');
-const { OPGG, TIERS, buildFromGuide, buildFromAnalysis } = require('./opgg');
+const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list } = require('./opgg');
 const { analyzeKit } = require('./kits');
 const { StatsCollector, createQueries, REGION_NAMES, BRACKETS } = require('./stats');
 const { createPersonal } = require('./personal');
@@ -524,10 +524,10 @@ async function opggRunes(champKey, role, oppKey) {
   };
   if (opp) {
     const g = await opgg.guide(me, opp, role).catch(() => null);
-    add(g?.data?.runes?.[0], `Matchup vs ${ctx.champs[opp].name}`, 'matchup', ctx.champs[opp].name);
+    add(first(g?.data?.runes), `Matchup vs ${ctx.champs[opp].name}`, 'matchup', ctx.champs[opp].name);
   }
   const a = await opgg.analysis(me, role, config.buildTier).catch(() => null);
-  add(a?.runes, `${tierLabel()} players`, 'meta');
+  add(first(a?.runes), `${tierLabel()} players`, 'meta');
   return pages;
 }
 
@@ -543,7 +543,7 @@ async function oppFacts(ctx, oppId) {
 }
 // The top rune pages players use in a matchup, with how each one wins.
 function runeOptions(d) {
-  return (d?.runes || []).slice(0, 3).map((r) => ({ keystone: r.primary_rune_names?.[0] || '', primary: r.primary_page_name, secondary: r.secondary_page_name, games: r.play || 0, winRate: r.play ? r.win / r.play : null, pick: r.pick_rate || 0, perkIds: [...(r.primary_rune_ids || []), ...(r.secondary_rune_ids || []), ...(r.stat_mod_ids || [])] }));
+  return list(d?.runes).slice(0, 3).map((r) => ({ keystone: r.primary_rune_names?.[0] || '', primary: r.primary_page_name, secondary: r.secondary_page_name, games: r.play || 0, winRate: r.play ? r.win / r.play : null, pick: r.pick_rate || 0, perkIds: [...(r.primary_rune_ids || []), ...(r.secondary_rune_ids || []), ...(r.stat_mod_ids || [])] }));
 }
 
 // Champion select and champion pages.
@@ -613,16 +613,16 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
     starterGames: b.starter ? b.starter.play || 0 : 0,
     pet: b.pet,
     pets: b.pets,
-    spells: d.summoner_spells?.[0]?.ids || [],
-    spellWin: d.summoner_spells?.[0]?.play ? d.summoner_spells[0].win / d.summoner_spells[0].play : null,
+    spells: first(d.summoner_spells)?.ids || [],
+    spellWin: first(d.summoner_spells)?.play ? first(d.summoner_spells).win / first(d.summoner_spells).play : null,
     skills: b.skills,
-    skillOptions: (d.skills || []).slice(0, 3).map((s) => ({ order: s.order.join(''), games: s.play, winRate: s.play ? s.win / s.play : 0, pickRate: s.pick_rate || 0 })),
+    skillOptions: list(d.skills).slice(0, 3).map((s) => ({ order: (s.order || []).join(''), games: s.play, winRate: s.play ? s.win / s.play : 0, pickRate: s.pick_rate || 0 })),
     scaling: scalingOf(d.game_lengths, theirs?.data?.game_lengths, ctx.champs[opp].name),
     later: [4, 5, 6].map((s) => (b.slots[s] || []).slice(0, 4).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 }))),
     why: explainBuild(b, ctx.items, await oppFacts(ctx, opp)),
     runeOptions: runeOptions(d),
-    spellNames: d.summoner_spells?.[0]?.ids_names || [],
-    spellPick: d.summoner_spells?.[0]?.pick_rate || 0,
+    spellNames: first(d.summoner_spells)?.ids_names || [],
+    spellPick: first(d.summoner_spells)?.pick_rate || 0,
     altBuilds,
   };
 });
@@ -707,6 +707,95 @@ ipcMain.handle('meta:counters', async (_e, oppKey, role, withKey) => {
   }).sort((a, b) => b.delta - a.delta);
 });
 
+// Why a pick counters a lane opponent, in plain sentences. Every line comes from something
+// checkable: the head-to-head record, who OP.GG gives the lane to, both champions' win rates by
+// game length, and what each kit does (read from the ability texts). Nothing here is invented:
+// when a fact isn't known, its line is left out.
+const whyCache = new Map();
+ipcMain.handle('meta:counterWhy', async (_e, pickKey, oppKey, role, delta) => {
+  role = cleanRole(role);
+  const ctx = await getAdvisorCtx();
+  const pickId = idOfKey(ctx, cleanId(pickKey));
+  const oppId = idOfKey(ctx, cleanId(oppKey));
+  if (!pickId || !oppId || !role || pickId === oppId) return null;
+  const key = `${pickId}|${oppId}|${role}`;
+  if (whyCache.has(key)) return whyCache.get(key);
+  const p = (async () => {
+    const [g, theirs, pickFacts, oppF] = await Promise.all([
+      opgg.guide(pickId, oppId, role).catch(() => null),
+      opgg.guide(oppId, pickId, role).catch(() => null),
+      oppFacts(ctx, pickId),
+      oppFacts(ctx, oppId),
+    ]);
+    const pick = ctx.champs[pickId];
+    const opp = ctx.champs[oppId];
+    const d = g?.data || {};
+    const row = (d.counters || []).find((c) => c.champion_id === opp.key || String(c.champion_name).toLowerCase() === opp.name.toLowerCase());
+    const games = row ? row.play : 0;
+    const winRate = row && row.play ? row.win / row.play : null;
+    const edge = Number.isFinite(Number(delta)) ? Number(delta) : null;
+    const pct = (x) => `${(x * 100).toFixed(1)}%`;
+    const why = []; // what makes the pick work
+    const watch = []; // what can still go wrong
+    const how = []; // how to play it
+
+    if (winRate != null && games >= 100) {
+      const more = edge != null && edge >= 0.01 ? ` That is ${(edge * 100).toFixed(1)} points more than the two champions' usual win rates predict, so the edge comes from this matchup and not just from ${pick.name} being strong.` : '';
+      why.push({ kind: 'record', text: `${pick.name} wins ${pct(winRate)} of ${games.toLocaleString('en-US')} Emerald+ lane games against ${opp.name}.${more}` });
+    }
+    const adv = String(d.lane_advantage_champion || '').toLowerCase();
+    if (adv === pick.name.toLowerCase()) why.push({ kind: 'lane', text: `${pick.name} has the lane advantage${d.recommended_play_style ? `. The recommended way to play it: ${d.recommended_play_style}.` : '.'}` });
+    else if (adv === opp.name.toLowerCase()) watch.push({ kind: 'lane', text: `${opp.name} is stronger in the lane itself, so ${pick.name}'s win rate here comes from the rest of the game${d.recommended_play_style ? `. The recommended way to play the lane: ${d.recommended_play_style}.` : '.'}` });
+    const sc = scalingOf(d.game_lengths, theirs?.data?.game_lengths, opp.name);
+    if (sc) {
+      if (sc.late - sc.early >= 0.025) why.push({ kind: 'scaling', text: `${pick.name} out-scales ${opp.name}: the longer the game, the more the matchup tilts your way.` });
+      else if (sc.late - sc.early <= -0.025) how.push({ kind: 'scaling', text: `${opp.name} out-scales ${pick.name}: use the early lead and close the game before 30 minutes.` });
+    }
+
+    // What the two kits do to each other.
+    const k = pickFacts?.kit;
+    const o = oppF?.kit;
+    const names = (xs, n = 2) => [...new Set(xs)].slice(0, n).join(' and ');
+    // Abilities named as crowd control must say so in plain terms about an enemy; the looser
+    // reading used for counting would also catch things like "pulls back her orb".
+    const SURE_CC = /\b(stun\w*|root\w*|snar\w*|immobiliz(?:es?|ing)|knock\w* (?!SELF\b)(?:\w+ ){0,3}(?:up|back|aside|airborne|away|into the air)|airborne|binds?|grabs?|drags?|dragging|suppress\w*|charm\w*|taunt\w*|fear\w*|terrif\w*|asleep|drowsy|polymorph\w*|pull\w* (?:\w+ ){0,3}(?:enem\w*|targets?|champions?|them))\b/i;
+    const sureCc = async (id, list) => {
+      const detail = await dd.champion(id).catch(() => null);
+      if (!detail) return [];
+      // The champion's own name becomes SELF, so "knocks Caitlyn back" isn't read as crowd control.
+      // Passives are left out: they often only mention crowd control ("charges when he stuns...").
+      const text = new Map(detail.spells.map((a) => [a.name, String(a.desc || '').split(detail.name).join('SELF')]));
+      return list.filter((n) => SURE_CC.test(text.get(n) || ''));
+    };
+    const pickCc = k ? await sureCc(pickId, k.hardCc) : [];
+    const oppCc = o ? await sureCc(oppId, o.hardCc) : [];
+    if (k && o) {
+      if (role !== 'jungle' && k.ranged && !o.ranged) why.push({ kind: 'kit', text: `Range: ${pick.name} is ranged and ${opp.name} is melee, so every minion ${opp.name} walks up to costs them health.` });
+      if (role !== 'jungle' && !k.ranged && o.ranged) watch.push({ kind: 'kit', text: `${opp.name} outranges you. Expect poke before you can reach them: start with sustain and fight when their key ability is down.` });
+      const slippery = opp.tags.includes('Assassin') || o.stealth.length > 0;
+      if (pickCc.length && slippery) why.push({ kind: 'kit', text: `${names(pickCc)} can stop ${opp.name} mid all-in. Hold ${pickCc.length > 1 ? 'one' : 'it'} for the moment they jump on you.` });
+      if (k.shields.length && oppF.burst) why.push({ kind: 'kit', text: `${names(k.shields, 1)} absorbs part of ${opp.name}'s burst.` });
+      if (k.heals.length && o.ranged && !k.ranged) why.push({ kind: 'kit', text: `${names(k.heals, 1)} heals back the poke ${opp.name} relies on.` });
+      if (k.dmg.true > 0 && oppF.tanky) why.push({ kind: 'kit', text: `Part of ${pick.name}'s damage is true damage, which ignores the armor and magic resist ${opp.name} builds.` });
+      if (pickFacts.tanky && oppF.type !== 'mixed') why.push({ kind: 'kit', text: `${opp.name} deals mostly ${oppF.type} damage, so ${pick.name} can build ${oppF.type === 'physical' ? 'armor' : 'magic resist'} early and take much less of it.` });
+      if (o.heals.length) how.push({ kind: 'item', text: `${opp.name} heals (${names(o.heals, 1)}): plan an early anti-heal item.` });
+      if (oppCc.length >= 2) watch.push({ kind: 'kit', text: `${opp.name} has ${oppCc.length} crowd-control abilities (${names(oppCc, 3)}). One mistake in position can cost the fight.` });
+      if (o.stealth.length) how.push({ kind: 'item', text: `${opp.name} can go unseen (${names(o.stealth, 1)}): keep a Control Ward in lane.` });
+    }
+    const tip = String(d.opponent_champion_tip || '').trim();
+    if (tip) how.unshift({ kind: 'tip', text: tip });
+    return { pick: pick.key, opp: opp.key, games, winRate, why: why.slice(0, 4), how: how.slice(0, 3), watch: watch.slice(0, 2), ready: !!g };
+  })().then((r) => {
+    if (!r.ready) whyCache.delete(key); // OP.GG didn't answer: try again next time it's asked
+    return r;
+  }, (err) => {
+    whyCache.delete(key);
+    throw err;
+  });
+  whyCache.set(key, p);
+  return p;
+});
+
 // ---- Before your lane opponent is picked ----
 // The likely field (the champions most played in your lane, minus anyone picked or banned), the
 // picks that do best against that whole field, and the answer to each of the most likely opponents.
@@ -757,15 +846,17 @@ ipcMain.handle('meta:blind', async (_e, role, exclude, pool) => {
       let wr = 0;
       let weight = 0;
       let worst = null;
+      const vsField = [];
       for (const f of fieldOut) {
         if (f.championId === k) continue;
         const r = rows.find((x) => x.champion_id === f.championId);
         const w = r && r.play >= 50 ? (r.win + 25 * base) / (r.play + 25) : base;
+        vsField.push({ championId: f.championId, chance: f.chance, winRate: w, games: r && r.play >= 50 ? r.play : 0 });
         wr += w * f.chance;
         weight += f.chance;
         if (r && r.play >= 50 && f.chance >= 0.06 && (!worst || w < worst.winRate)) worst = { championId: f.championId, winRate: w };
       }
-      return weight ? { championId: k, fieldWinRate: wr / weight, worst, base, pool: poolKeys.includes(k) } : null;
+      return weight ? { championId: k, fieldWinRate: wr / weight, worst, base, vs: vsField, pool: poolKeys.includes(k) } : null;
     }))).filter(Boolean).sort((a, b) => b.fieldWinRate - a.fieldWinRate);
     // Be ready for the three most likely opponents.
     const prep = (await Promise.all(field.slice(0, 3).map(async (f) => {
@@ -832,9 +923,9 @@ ipcMain.handle('meta:champion', async (_e, champKey, role) => {
     starterGames: b.starter ? b.starter.play || 0 : 0,
     pet: b.pet,
     skills: b.skills,
-    skillOptions: (a.skills || []).slice(0, 3).map((s) => ({ order: (s.order || []).join(''), games: s.play, winRate: s.play ? s.win / s.play : 0, pickRate: s.pick_rate || 0 })),
+    skillOptions: list(a.skills).slice(0, 3).map((s) => ({ order: (s.order || []).join(''), games: s.play, winRate: s.play ? s.win / s.play : 0, pickRate: s.pick_rate || 0 })),
     runeOptions: runeOptions(a),
-    spells: a.summoner_spells?.[0]?.ids || [],
+    spells: first(a.summoner_spells)?.ids || [],
     strong: mu(a.strong_counters),
     weak: mu(a.weak_counters),
     why: explainBuild(b, ctx.items, null),
@@ -1039,6 +1130,7 @@ ipcMain.handle('session:summary', () => session.summary(config.lpGoal));
 // after each game; the history (and everything learned from it) grows the more you play.
 let syncedFor = '';
 let lastPhase = 'None';
+let wasConnected = false;
 async function syncPersonal() {
   if (!lcu.connected || !lcu.summoner?.puuid) return;
   personal.load(lcu.summoner.puuid);
@@ -1073,6 +1165,9 @@ lcu.on('status', (s) => {
   if (!s.connected) syncedFor = '';
   // Game over: the result shows up in the match history at the end-of-game screen.
   if (s.phase === 'EndOfGame' && lastPhase !== 'EndOfGame') setTimeout(checkForUpdates, 20000); // new versions arrive between games
+  // A new League patch needs the client restarted, so a fresh connection is the moment to look.
+  if ((s.connected && !wasConnected) || (s.phase === 'EndOfGame' && lastPhase !== 'EndOfGame')) setTimeout(() => checkForNewPatch(), 8000);
+  wasConnected = !!s.connected;
   // The client can take a little while to post the LP change after a ranked game.
   if (s.phase === 'EndOfGame' && lastPhase !== 'EndOfGame') [20000, 60000].forEach((ms) => setTimeout(updateSession, ms));
   if (s.phase === 'EndOfGame' || (['InProgress', 'WaitingForStats', 'PreEndOfGame'].includes(lastPhase) && !['InProgress', 'WaitingForStats', 'PreEndOfGame', 'Reconnect'].includes(s.phase))) {
@@ -1469,6 +1564,66 @@ ipcMain.handle('lcu:importRunes', safe((_e, page, name) => lcu.importRunes(page,
 ipcMain.handle('lcu:setSpells', safe((_e, ids) => lcu.setSpells(ids)));
 ipcMain.handle('patch:diff', safe(() => patchDiff.get()));
 
+// ---- New League patches ----
+// DraftWise is often left open for days. Riot's live patch is checked again every half hour, when
+// the League client connects and after each game. When it changes, everything built from the old
+// patch (champion and item data, builds, tier lists, matchups, the patch comparison) is dropped
+// and rebuilt, and the window is told so it can reload. Never in champion select or mid-game.
+let patchCheckBusy = false;
+let cachesSince = Date.now();
+const CACHE_LIFE = 6 * 60 * 60 * 1000; // as long as OP.GG answers are kept
+async function checkForNewPatch(force = false) {
+  if (patchCheckBusy || !dd) return { changed: false };
+  if (!force && (live.active || lcu.phase === 'ChampSelect')) return { changed: false };
+  patchCheckBusy = true;
+  try {
+    const was = await dd.latestVersion().catch(() => '');
+    const changed = await dd.refreshVersion();
+    if (changed) {
+      advisorCtx = null;
+      skillPlans.clear();
+      builds.clear();
+      blindCache.clear();
+      whyCache.clear();
+      mainRoles.clear();
+      tierLists.clear();
+      coachCache.clear();
+      cachesSince = Date.now();
+      opggRoleRates = null;
+      opggRoleRatesFetch = null;
+      opgg.clear();
+      patchDiff.reset();
+      await refreshQueries();
+      const now = await dd.latestVersion();
+      const short = (v) => String(v).split('.').slice(0, 2).join('.');
+      send('patch:new', { version: now, patch: short(now), hotfix: short(was) === short(now) });
+    }
+    // Same patch, but the numbers move every day: lists worked out hours ago are rebuilt on next use.
+    if (!changed && Date.now() - cachesSince > CACHE_LIFE) {
+      builds.clear();
+      blindCache.clear();
+      whyCache.clear();
+      tierLists.clear();
+      opggRoleRates = null;
+      opggRoleRatesFetch = null;
+      cachesSince = Date.now();
+    }
+    // The comparison: after a new patch, and again later while Riot's ability numbers for it
+    // weren't published yet (a partial result).
+    const before = patchDiff.peek();
+    if (changed || (before && before.partial)) {
+      const d = await patchDiff.get().catch(() => null);
+      if (d && d !== before) send('patch:diff', d);
+    }
+    return { changed, patch: await currentPatch().catch(() => '') };
+  } catch {
+    return { changed: false };
+  } finally {
+    patchCheckBusy = false;
+  }
+}
+ipcMain.handle('patch:check', () => checkForNewPatch(true));
+
 // ---- Updates ----
 // Installed copies check the Draftwise releases page on launch, every 2 hours and after each game,
 // download a new version in the background, and install it when the app closes, right away from
@@ -1554,7 +1709,6 @@ app.whenReady().then(() => {
     }
   });
   refreshQueries();
-  // Initialize AI coach from saved config
   createWindow();
   lcu.start();
   live.start();
@@ -1564,6 +1718,7 @@ app.whenReady().then(() => {
   });
   globalShortcut.register(MOVE_HOTKEY, () => setMoveMode(!moveMode));
   startUpdates();
+  setInterval(() => checkForNewPatch(), 30 * 60 * 1000);
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 

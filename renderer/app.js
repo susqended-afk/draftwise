@@ -105,8 +105,10 @@ function moveIndicator() {
   const railView = currentView === 'champ' ? 'champs' : currentView;
   const active = $(`.rail-item[data-view="${railView}"]`);
   if (!active) return;
-  $('#railIndicator').style.transform = `translateY(${active.offsetTop}px)`;
-  $('#railIndicator').style.height = `${active.offsetHeight}px`;
+  const ind = $('#railIndicator');
+  ind.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+  ind.style.width = `${active.offsetWidth}px`;
+  ind.style.height = `${active.offsetHeight}px`;
 }
 
 function show(view) {
@@ -526,6 +528,8 @@ async function maybeImportItems(p, role) {
 // The blind-pick plan: right away if it's ready, otherwise worked out in the background and the
 // panel redrawn when it arrives (the rest of champion select never waits for it).
 const blindPlans = new Map();
+const whyData = new Map(); // "pick|opp|role" -> why a pick counters an opponent (null while loading)
+const whyOpen = new Set(); // which explanations are open
 function blindFor(role, taken, pool) {
   const key = `${role}|${[...taken].sort().join(',')}|${pool.join(',')}`;
   if (blindPlans.has(key)) return blindPlans.get(key);
@@ -718,7 +722,7 @@ function pickReason(c, ch, kit, opp, oppKit, role) {
     bits.push(`${pctText(c.blind.fieldWinRate)} against the likely ${ROLES[role] || role}s`);
     if (c.blind.worst && byKey.get(c.blind.worst.championId)) bits.push(`worst case ${byKey.get(c.blind.worst.championId).name} ${pctText(c.blind.worst.winRate)}`);
   }
-  if (opp && c.g && c.g.games >= 100) bits.push(`wins ${pctText(c.g.winRate)} vs ${opp.name}${c.g.delta >= 0.02 ? ` (${signed(c.g.delta)} above expected)` : ''}`);
+  const games = opp && c.g && c.g.games >= 100 ? `${c.g.games.toLocaleString('en-US')} games` : '';
   if (!opp && c.l) bits.push(`${pctSmart(c.l.winRate)} win rate this patch`);
   if (opp && kit && oppKit) {
     const oppType = damageLabel(oppKit, opp);
@@ -730,8 +734,66 @@ function pickReason(c, ch, kit, opp, oppKit, role) {
   }
   if (c.fills && c.fills.length) bits.push(`adds ${c.fills.map((n) => NEED_TEXT[n]).join(' and ')} your team lacks`);
   if (c.you) bits.push(`you're ${record(c.you)} on ${ch.name}`);
-  return bits.slice(0, 3).join(' · ');
+  return [...bits.slice(0, games ? 2 : 3), games].filter(Boolean).join(' · ');
 }
+
+const blindList0 = (list) => list.some((c) => c.blind);
+// ---- Counters: the full explanation behind a pick ----
+const whyAuto = new Set();
+function whyBodyHtml(wk) {
+  const w = whyData.get(wk);
+  if (w === undefined || w === null) return '<div class="skeleton"></div><div class="skeleton short"></div>';
+  if (w === false) return '<p class="why-none">Couldn\'t load this matchup just now. Close and open it to try again.</p>';
+  const group = (title, cls, rows) => (rows && rows.length ? `<div class="why-group ${cls}"><h5>${title}</h5><ul>${rows.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>` : '');
+  const html = group('Why it works', 'good', w.why) + group('How to play it', 'play', w.how) + group('Watch out for', 'warn', w.watch);
+  return html || '<p class="why-none">There aren\'t enough games in this matchup yet to say more than the win rate.</p>';
+}
+function blindWhyHtml(b, role) {
+  if (!b || !b.vs) return '';
+  const rows = b.vs.filter((v) => byKey.get(v.championId)).sort((x, y) => y.chance - x.chance).map((v) => {
+    const o = byKey.get(v.championId);
+    return `<li><img src="${o.icon}" alt=""><span class="bv-name">${esc(o.name)}</span><span class="bv-chance">${Math.round(v.chance * 100)}% of games</span><b class="${wrClass(v.winRate)}">${v.games ? pctText(v.winRate) : '–'}</b></li>`;
+  }).join('');
+  return `<div class="why-group play"><h5>Against the ${esc(ROLES[role] || role)}s you're most likely to face</h5><ul class="bv-list">${rows}</ul><p class="why-foot">A safe first pick wins against most of these, not just one. A dash means too few games to judge.</p></div>`;
+}
+function ensureWhy(wk, delta) {
+  if (whyData.has(wk)) return;
+  whyData.set(wk, null);
+  const [pick, oppK, role] = wk.split('|');
+  api.counterWhy(Number(pick), Number(oppK), role, Number(delta)).then((w) => whyData.set(wk, w && w.ready ? w : false), () => whyData.set(wk, false)).then(() => {
+    if (whyData.get(wk) === false) setTimeout(() => whyData.get(wk) === false && whyData.delete(wk), 15000);
+    fillWhyBodies();
+  });
+}
+// Explanations that finished loading: put them into the rows that are open.
+function fillWhyBodies() {
+  document.querySelectorAll('.why-item.open[data-why]').forEach((item) => {
+    const wk = item.dataset.why;
+    if (wk.startsWith('blind|') || !whyData.get(wk)) return;
+    const body = item.querySelector('.why-body');
+    if (body && body.querySelector('.skeleton')) body.innerHTML = whyBodyHtml(wk);
+  });
+}
+document.addEventListener('click', (e) => {
+  const head = e.target.closest('.why-head');
+  if (!head) return;
+  const item = head.closest('.why-item');
+  const wk = item.dataset.why;
+  const open = !whyOpen.has(wk);
+  if (open) whyOpen.add(wk); else whyOpen.delete(wk);
+  item.classList.toggle('open', open);
+  head.setAttribute('aria-expanded', String(open));
+  const body = item.querySelector('.why-body');
+  if (!open) { body.innerHTML = ''; return; }
+  if (wk.startsWith('blind|')) {
+    const plan = lastBlindPicks.get(wk);
+    body.innerHTML = plan ? blindWhyHtml(plan, wk.split('|')[2]) : '';
+  } else {
+    ensureWhy(wk, item.dataset.delta);
+    body.innerHTML = whyBodyHtml(wk);
+  }
+});
+const lastBlindPicks = new Map(); // "blind|champ|role" -> the pick's results, for opening its details
 
 // ---- Runes: why this page ----
 let runeWhy = null; // { vs, options } for the current matchup
@@ -903,7 +965,7 @@ async function updateMatchups(p) {
     const possible = opp ? `<div class="vs-row"><div class="vs-champs">${p.champ ? `<img src="${p.champ.icon}" alt="">` : '<span class="vs-blank"></span>'}<span class="vs-x">vs</span><img src="${opp.icon}" alt=""><div class="vs-name"><b>${esc(opp.name)}?</b><small>Picked, but could play another role</small></div></div>${m && m.winRate != null && m.games >= 30 ? `<div class="h2h"><b class="${wrClass(m.winRate)}">${pctText(m.winRate)}</b><small>${m.games.toLocaleString('en-US')} games</small></div>` : ''}</div>` : '';
     const guessPrep = opp && counters.length ? counters.find((c) => byKey.get(c.championId) && !unavailable.has(c.championId) && c.winRate >= 0.5) : null;
     laneHtml = `${cardHead('Your lane', opp ? `enemy ${esc(roleName)} not confirmed` : `enemy ${esc(roleName)} not picked yet`)}${possible}
-      ${field.length ? `<div class="sub-head">Likely opponents</div><div class="likely">${field.map((f) => `<span title="${esc(byKey.get(f.championId).name)}: about ${Math.round(f.chance * 100)}% of ${esc(roleName)} games this patch"><img src="${byKey.get(f.championId).icon}" alt=""><small>${Math.round(f.chance * 100)}%</small></span>`).join('')}</div>` : '<div class="mu-hint">Working out the likely opponents…</div>'}
+      ${field.length ? `<div class="sub-head">Likely opponents</div><div class="likely">${field.map((f) => `<span title="${esc(byKey.get(f.championId).name)}: about ${Math.round(f.chance * 100)}% of ${esc(roleName)} games this patch"><img src="${byKey.get(f.championId).icon}" alt=""><small>${Math.round(f.chance * 100)}%</small></span>`).join('')}</div>` : Object.keys(lane).length ? '<div class="mu-hint">Working out the likely opponents…</div>' : '<div class="mu-hint">Matchup data (OP.GG) can\'t be reached right now, so counters, builds and win rates are missing. Runes from the League client and the team check still work. DraftWise tries again on your next pick.</div>'}
       ${prep.length || guessPrep ? `<div class="sub-head">Counters ready</div><div class="r-list">${guessPrep ? `<div class="r-row prep"><span class="r-champ"><img src="${opp.icon}" alt=""><span class="r-stack"><span class="r-name"><b>If ${esc(opp.name)} plays ${esc(roleName)}</b></span><small class="r-reason">pick ${esc(byKey.get(guessPrep.championId).name)} (${pctText(guessPrep.winRate)}, ${signed(guessPrep.delta)} above expected)</small></span></span><img class="prep-pick" src="${byKey.get(guessPrep.championId).icon}" alt=""></div>` : ''}${prep.filter((x) => !opp || x.opponent !== opp.key).slice(0, guessPrep ? 2 : 3).map((x) => {
         const o = byKey.get(x.opponent);
         const b = byKey.get(x.best.championId);
@@ -1083,10 +1145,24 @@ async function updateMatchups(p) {
         const wr = c.g ? c.g.winRate : c.blind ? c.blind.fieldWinRate : c.l ? c.l.winRate : null;
         const edgeCls = c.g ? (c.g.delta >= 0 ? 'good-wr' : 'bad-wr') : c.blind ? (c.blind.fieldWinRate >= 0.5 ? 'good-wr' : 'bad-wr') : '';
         const edgeVal = c.g ? signed(c.g.delta) : c.blind ? signed(c.blind.fieldWinRate - 0.5) : c.l ? `${(c.l.pickRate * 100).toFixed(0)}%` : '';
-        return `<div class="r-row tall" title="${esc(tip)}">${champCell(ch, `${tierTag(c.id)}${tags ? `<span class="r-tags">${tags}</span>` : ''}`, fullReason)}<span class="r-num ${wr != null ? wrClass(wr) : ''}">${wr != null ? (c.g ? pctText(wr) : pctSmart(wr)) : '–'}</span><span class="r-edge ${edgeCls}">${edgeVal}</span></div>`;
+        const rowHtml = `${champCell(ch, `${tierTag(c.id)}${tags ? `<span class="r-tags">${tags}</span>` : ''}`, fullReason)}<span class="r-num ${wr != null ? wrClass(wr) : ''}">${wr != null ? (c.g ? pctText(wr) : pctSmart(wr)) : '–'}</span><span class="r-edge ${edgeCls}">${edgeVal}</span>`;
+        // Counters open up into the full explanation; blind picks into their results against each likely opponent.
+        const counter = !blindMode && opp && c.g;
+        const wk = counter ? `${c.id}|${opp.key}|${role}` : c.blind && c.blind.vs && c.blind.vs.length ? `blind|${c.id}|${role}` : '';
+        if (!wk) return `<div class="r-row tall" title="${esc(tip)}">${rowHtml}</div>`;
+        if (counter && c === list[0] && !whyAuto.has(`${opp.key}|${role}`)) {
+          whyAuto.add(`${opp.key}|${role}`); // the best counter starts open, once per opponent
+          whyOpen.add(wk);
+        }
+        const open = whyOpen.has(wk);
+        if (counter && open) ensureWhy(wk, c.g.delta);
+        if (!counter) lastBlindPicks.set(wk, c.blind);
+        const body = counter ? whyBodyHtml(wk) : blindWhyHtml(c.blind, role);
+        return `<div class="why-item${open ? ' open' : ''}" data-why="${wk}" data-delta="${counter ? c.g.delta : ''}"><button type="button" class="r-row tall why-head" title="${esc(tip)}" aria-expanded="${open}">${rowHtml}<span class="why-caret" aria-hidden="true"></span></button><div class="why-body">${open ? body : ''}</div></div>`;
       }).join('');
       const blindList = blindMode && list.some((c) => c.blind);
-      picksHtml = `${cardHead(!blindMode ? `Counters vs ${esc(opp.name)}` : blindList ? 'Best blind picks' : `Strongest ${roleName} picks`, !blindMode ? 'win rate · edge vs expected' : blindList ? `vs likely ${esc(roleName)}s` : 'win rate · pick rate')}<div class="r-list">${rows}</div>`;
+      const colHead = !blindMode ? '<div class="r-cols"><span></span><span>Win rate</span><span title="How much better the pick does against this opponent than both champions\' usual win rates predict">Edge</span><span></span></div>' : blindList0(list) ? '<div class="r-cols"><span></span><span>Win rate</span><span>vs 50%</span><span></span></div>' : '';
+      picksHtml = `${cardHead(!blindMode ? `Counters vs ${esc(opp.name)}` : blindList ? 'Best blind picks' : `Strongest ${roleName} picks`, !blindMode ? 'click a pick to see why it works' : blindList ? `click a pick for its matchups` : 'win rate · pick rate')}${colHead}<div class="r-list">${rows}</div>`;
     }
   }
 
@@ -1188,6 +1264,7 @@ async function updateMatchups(p) {
   fillCard('metaCard', '');
   fillCard('carryCard', carryHtml);
   fillCard('picksCard', picksHtml);
+  fillWhyBodies();
   fillCard('teamCard', teamHtml);
   fillCard('bansCard', bansHtml);
   fillCard('duoCard', '');
@@ -1676,7 +1753,7 @@ async function loadDetailStats(champ) {
   const item = (id) => (data && data.items[id]) || null;
   const icon = (id) => (item(id) ? `<img src="${item(id).icon}" alt="" title="${esc(item(id).name)}">` : '');
   const champRow = (c) => { const ch = byKey.get(c.championId); return ch ? `<div class="stat-row"><img src="${ch.icon}" alt=""><span class="nm">${esc(ch.name)}</span><span class="${wrClass(c.winRate)}">${pctText(c.winRate)}</span><span class="g">${c.games.toLocaleString('en-US')}</span></div>` : ''; };
-  const optRow = (o, slot) => { const d = item(o.id); return d ? `<div class="stat-row"><img src="${d.icon}" alt=""><span class="nm">${esc(d.name)} <small class="g">item ${slot}</small></span><span class="${wrClass(o.win)}">${pctText(o.win)}</span><span class="g">${Math.round(o.pick * 100)}% pick</span></div>` : ''; };
+  const optRow = (o, slot) => { const d = item(o.id); return d ? `<div class="stat-row"><img src="${d.icon}" alt=""><span class="nm">${esc(d.name)} <small class="g">item ${slot}</small></span><span class="${wrClass(o.win)}">${pctText(o.win)}</span><span class="g">${o.games ? `${o.games.toLocaleString('en-US')} games` : ''}</span></div>` : ''; };
   const block = (title, rows) => `<div class="glass"><h4>${title}</h4><div class="stat-list">${rows || '<div class="sub" style="margin:0">Not enough games yet.</div>'}</div></div>`;
   const later = m.later.flatMap((opts, i) => opts.slice(0, 2).map((o) => optRow(o, i + 4))).join('');
   box.innerHTML = `<div class="glass detail-build" style="max-width:900px">
@@ -2178,6 +2255,24 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.41.0',
+    date: 'December 2026',
+    title: 'Draft Board, Counter Reasons & Live Patches',
+    changes: [
+      { type: 'new', text: '<b>Why a counter works:</b> click any pick under "Counters vs…" in champion select and it opens into the reasons: the head-to-head record and how much of it is the matchup itself, who holds the lane, who out-scales whom, what the two kits do to each other, how to play it and what to watch out for. The best counter starts open.' },
+      { type: 'new', text: '<b>Blind picks show their matchups:</b> before your lane opponent is known, click a blind pick to see its win rate against each of the opponents you are most likely to face.' },
+      { type: 'new', text: '<b>The Patch tab keeps itself current:</b> DraftWise now looks for a new League patch every 30 minutes, when the client connects and after each game. When one lands, champions, items, builds, tier lists and the patch comparison reload without restarting, and the Patch tab gets a dot until you have looked.' },
+      { type: 'new', text: '<b>Rune and summoner spell changes</b> are listed in the Patch tab next to champions and items.' },
+      { type: 'fix', text: '<b>Hotfixes no longer empty the Patch tab:</b> a mid-patch hotfix used to be compared with the same patch, which hid everything the patch changed. The comparison is now always against the previous patch.' },
+      { type: 'fix', text: '<b>Ability numbers that arrive late are picked up:</b> if Riot\'s game files for a new patch are not out yet, the tab says so and fills in damage and ratio changes when they appear, instead of staying incomplete.' },
+      { type: 'improve', text: '<b>New look:</b> the draft is now a board across the top with your team in blue and theirs in red, sections moved into the top bar to give champion select the full width, and names and win rates are set large so they read at a glance. Counters moved to the top of their column.' },
+      { type: 'improve', text: '<b>The app icon is back</b> on the window, taskbar and installer.' },
+      { type: 'improve', text: '<b>Fresher numbers in long sessions:</b> tier lists, counters and builds worked out hours ago are rebuilt instead of being kept until you restart.' },
+      { type: 'fix', text: '<b>Champion pages:</b> later-item options showed "NaN% pick"; they now show how many games each option was built in.' },
+      { type: 'detail', text: 'The experimental AI Coach from 0.39 has been removed.' },
+    ],
+  },
+  {
     version: '0.38.1',
     date: 'October 2025',
     title: 'Updates Always Get Through',
@@ -2446,7 +2541,7 @@ document.addEventListener('change', (e) => {
 
 function renderPatchNotes() {
   const box = $('#patchBody');
-  const head = `<header class="page-head"><div><div class="eyebrow">DraftWise</div><h2>Updates</h2><p class="sub">What's new in each release.</p></div></header>`;
+  const head = `<header class="page-head"><div><div class="eyebrow">DraftWise</div><h2>What's new</h2><p class="sub">Every DraftWise release, newest first.</p></div></header>`;
   const TYPE_LABEL = { new: 'New', detail: 'Detail', fix: 'Fix', improve: 'Improved' };
   const notesHtml = PATCH_NOTES.map((n) => `
     <div class="pn-card glass">
@@ -2571,18 +2666,74 @@ async function renderPatchCard() {
   const body = mine.length
     ? mine.slice(0, 4).map(({ c, d }) => `<div class="pd-row"><img src="${c.icon}" alt=""><div class="pd-main"><div class="pd-name"><b>${esc(c.name)}</b>${pdTag(d.verdict)}</div>${pdChanges(d.changes, 2)}</div></div>`).join('')
     : `<div class="mu-hint">None of the champions you play changed in ${patchData.patch}.</div>`;
-  const total = Object.keys(patchData.champions).length + Object.keys(patchData.items).length;
+  const total = Object.keys(patchData.champions).length + Object.keys(patchData.items).length + Object.keys(patchData.runes || {}).length + Object.keys(patchData.spells || {}).length;
   fillCard('patchCard', `${cardHead(`Patch ${patchData.patch} for you`, total ? `<button class="link-btn" data-view-go="lolpatch">All ${total} changes ›</button>` : '')}${body}`);
 }
-// The Patch tab: every champion and item Riot changed, yours first.
+// Riot's game data for the live patch. Loaded at start, and again whenever a new patch arrives.
+async function loadBundle() {
+  const next = await api.bundle();
+  data = next;
+  byKey.clear();
+  byId.clear();
+  for (const c of data.champions) { byKey.set(c.key, c); byId.set(c.id, c); }
+  renderChampGrid();
+}
+let patchLoading = null;
+function loadPatch() {
+  if (!patchLoading) {
+    patchLoading = api.patchDiff().then((r) => {
+      if (r && r.ok) setPatch(r.data);
+    }).catch(() => {}).finally(() => (patchLoading = null));
+  }
+  return patchLoading;
+}
+function setPatch(d) {
+  patchData = d;
+  markPatchNews();
+  renderPatchCard();
+  if (currentView === 'lolpatch') renderLolPatch();
+}
+// A dot on the Patch tab until you've looked at a new patch's changes.
+function markPatchNews() {
+  let seen = '';
+  try { seen = localStorage.getItem('dw_patch_seen') || ''; } catch {}
+  const fresh = !!patchData && patchData.patch !== seen;
+  if (fresh && currentView === 'lolpatch') {
+    try { localStorage.setItem('dw_patch_seen', patchData.patch); } catch {}
+  }
+  const item = $('.rail-item[data-view="lolpatch"]');
+  if (item) item.classList.toggle('has-news', fresh && currentView !== 'lolpatch');
+}
+// A new patch went live while DraftWise was open: reload everything that came from the old one.
+api.onPatchNew(async (info) => {
+  patchData = null;
+  blindPlans.clear();
+  coachRoles.clear();
+  tipsCache.clear();
+  whyData.clear();
+  matchupKey = '';
+  try {
+    await loadBundle();
+  } catch {}
+  snack(info && info.hotfix ? `Riot updated patch ${info.patch}. Champion and item data reloaded.` : `Patch ${info && info.patch ? info.patch : ''} is live. Champions, items, builds and tier lists are up to date.`);
+  if (currentView === 'lolpatch') renderLolPatch();
+  if (currentView === 'tiers') renderTierList();
+  renderLive();
+});
+api.onPatchDiff((d) => d && setPatch(d));
+
+// The Patch tab: every champion, item, rune and summoner spell Riot changed, yours first.
 let lolPatchFilter = 'all';
 let myChampKeys = new Set();
 async function renderLolPatch() {
   const box = $('#lolPatchBody');
   if (!patchData || !data) {
     setHTML(box, `<header class="page-head"><div><div class="eyebrow">League of Legends</div><h2>Patch changes</h2><p class="sub">Comparing this patch with the last one…</p></div></header><div class="skeleton"></div><div class="skeleton short"></div>`);
+    // Not loaded yet (or the first try failed, e.g. no internet at start): try again now.
+    if (data) loadPatch();
     return;
   }
+  markPatchNews();
   const sum = await api.personalSummary().catch(() => null);
   myChampKeys = new Set([...readyPickKeys, ...((sum && sum.pool) || []).map((x) => x.championId)].map(Number));
   drawLolPatch();
@@ -2594,27 +2745,44 @@ function drawLolPatch() {
   const champs = Object.entries(patchData.champions).map(([k, d]) => ({ key: Number(k), c: byKey.get(Number(k)), d })).filter((x) => x.c)
     .sort((a, b) => order[a.d.verdict] - order[b.d.verdict] || a.c.name.localeCompare(b.c.name));
   const items = Object.entries(patchData.items).map(([id, d]) => ({ it: data.items[id], d })).filter((x) => x.it);
+  const runes = Object.entries(patchData.runes || {}).map(([id, d]) => ({ icon: data.perks[id]?.icon || '', d })).filter((x) => x.icon);
+  const spells = Object.entries(patchData.spells || {}).map(([k, d]) => ({ icon: data.summonerSpells[k]?.icon || '', d })).filter((x) => x.icon);
+  const other = items.length + runes.length + spells.length;
   const count = (v) => champs.filter((x) => x.d.verdict === v).length;
   const prev = patchData.previous.split('.').slice(0, 2).join('.');
-  const filters = { all: 'All', buff: `Buffs ${count('buff')}`, nerf: `Nerfs ${count('nerf')}`, adjusted: `Changed ${count('adjusted') + count('new')}`, items: `Items ${items.length}` };
+  const filters = { all: 'All', buff: `Buffs ${count('buff')}`, nerf: `Nerfs ${count('nerf')}`, adjusted: `Changed ${count('adjusted') + count('new')}`, items: `${runes.length || spells.length ? 'Items and runes' : 'Items'} ${other}` };
   const keep = (d) => lolPatchFilter === 'all' || d.verdict === lolPatchFilter || (lolPatchFilter === 'adjusted' && d.verdict === 'new');
   const card = (icon, name, d, mine) => `<div class="pd-card${mine ? ' mine' : ''}"><div class="pd-name"><img src="${icon}" alt=""><b>${esc(name)}</b>${mine ? '<span class="pd-yours">You play</span>' : ''}${pdTag(d.verdict)}</div>${pdChanges(d.changes)}</div>`;
   const shownChamps = lolPatchFilter === 'items' ? [] : champs.filter((x) => keep(x.d));
   const mine = shownChamps.filter((x) => myChampKeys.has(x.key));
   const rest = shownChamps.filter((x) => !myChampKeys.has(x.key));
   const shownItems = lolPatchFilter === 'all' || lolPatchFilter === 'items' ? items : items.filter((x) => keep(x.d));
+  const shownRunes = lolPatchFilter === 'all' || lolPatchFilter === 'items' ? runes : [];
+  const shownSpells = lolPatchFilter === 'all' || lolPatchFilter === 'items' ? spells : spells.filter((x) => keep(x.d));
   const grid = (list) => `<div class="pd-grid">${list.join('')}</div>`;
   const sections = [
     mine.length ? `<div class="section-title">Champions you play</div>${grid(mine.map((x) => card(x.c.icon, x.c.name, x.d, true)))}` : '',
     rest.length ? `<div class="section-title">${mine.length ? 'Other champions' : 'Champions'}</div>${grid(rest.map((x) => card(x.c.icon, x.c.name, x.d, false)))}` : '',
     shownItems.length ? `<div class="section-title">Items</div>${grid(shownItems.map((x) => card(x.it.icon, x.it.name, x.d, false)))}` : '',
+    shownRunes.length ? `<div class="section-title">Runes</div>${grid(shownRunes.map((x) => card(x.icon, x.d.name, x.d, false)))}` : '',
+    shownSpells.length ? `<div class="section-title">Summoner spells</div>${grid(shownSpells.map((x) => card(x.icon, x.d.name, x.d, false)))}` : '',
   ].join('');
-  setHTML(box, `<header class="page-head"><div><div class="eyebrow">League of Legends</div><h2>Patch ${esc(patchData.patch)}</h2><p class="sub">${count('buff')} buffed · ${count('nerf')} nerfed · ${count('adjusted') + count('new')} changed · ${items.length} item${items.length === 1 ? '' : 's'}, compared with patch ${esc(prev)}.</p></div>
+  const partial = patchData.partial ? `<div class="pd-partial"><b>Ability numbers for ${esc(patchData.patch)} aren't available yet.</b> Cooldowns, costs, base stats, items and runes are compared below. Damage, healing and ratio changes are added as soon as the game files for this patch can be read. DraftWise keeps looking.</div>` : '';
+  setHTML(box, `<header class="page-head"><div><div class="eyebrow">League of Legends</div><h2>Patch ${esc(patchData.patch)}</h2><p class="sub">${count('buff')} buffed, ${count('nerf')} nerfed, ${count('adjusted') + count('new')} changed, ${items.length} item${items.length === 1 ? '' : 's'}${runes.length ? `, ${runes.length} rune${runes.length === 1 ? '' : 's'}` : ''}${spells.length ? `, ${spells.length} summoner spell${spells.length === 1 ? '' : 's'}` : ''}. Compared with patch ${esc(prev)}. <button class="link-btn" id="patchCheckNow">Check for a newer patch</button></p></div>
     <div class="head-actions"><div class="seg" id="lolPatchFilter">${Object.entries(filters).map(([k, v]) => `<button class="seg-btn ${k === lolPatchFilter ? 'active' : ''}" data-pdf="${k}">${v}</button>`).join('')}</div></div></header>
-    ${sections || '<div class="empty"><b>Nothing here</b><span>No changes match this filter.</span></div>'}
-    <p class="pd-note">From Riot's game data: ability damage, healing and ratios, cooldowns, costs, base stats, and item prices and text. Changes Riot makes to how an ability works (not just its numbers) aren't listed.</p>`);
+    ${partial}${sections || '<div class="empty"><b>Nothing here</b><span>No changes match this filter.</span></div>'}
+    <p class="pd-note">From Riot's game data: ability damage, healing and ratios, cooldowns, costs, base stats, item prices and text, rune text and summoner spells. DraftWise checks for a new patch every 30 minutes and after each game. Changes Riot makes to how an ability works (not just its numbers) aren't listed.</p>`);
 }
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
+  const check = e.target.closest('#patchCheckNow');
+  if (check) {
+    check.disabled = true;
+    check.textContent = 'Checking…';
+    const r = await api.patchCheck().catch(() => null);
+    if (!r || !r.changed) snack(patchData ? `Patch ${patchData.patch} is the newest patch Riot has published.` : 'No new patch yet.');
+    drawLolPatch();
+    return;
+  }
   const b = e.target.closest('[data-pdf]');
   if (!b) return;
   lolPatchFilter = b.dataset.pdf;
@@ -2996,15 +3164,8 @@ const aurora = (() => {
   syncSettings();
   moveIndicator();
   try {
-    data = await api.bundle();
-    for (const c of data.champions) { byKey.set(c.key, c); byId.set(c.id, c); }
-    renderChampGrid();
-    api.patchDiff().then((r) => {
-      if (!r.ok) return;
-      patchData = r.data;
-      renderPatchCard();
-      if (currentView === 'lolpatch') renderLolPatch();
-    });
+    await loadBundle();
+    loadPatch();
   } catch (err) {
     snack(err.message || "Couldn't load champion data.", true);
   }

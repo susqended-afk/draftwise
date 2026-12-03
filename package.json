@@ -1,13 +1,49 @@
 {
   "name": "draftwise",
   "productName": "Draftwise",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "DraftWise.lol: League of Legends draft, build and in-game companion",
   "author": "Draftwise",
   "main": "main.js",
   "license": "UNLICENSED",
   "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
   "dependencies": {
     "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "37.10.3",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.draftwise.app",
+    "productName": "Draftwise",
+    "directories": {
+      "buildResources": "build"
+    },
+    "files": [
+      "*.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "susqended-afk",
+      "repo": "draftwise",
+      "releaseType": "release"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "artifactName": "Draftwise-Setup-${version}.${ext}"
+    }
   }
 }
