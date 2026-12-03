@@ -1,0 +1,1617 @@
+const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, safeStorage } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const { LCU } = require('./lcu');
+const { createDataDragon } = require('./ddragon');
+const { createPatchDiff } = require('./patchdiff');
+const { winChance } = require('./winchance');
+const { LiveGame } = require('./livegame');
+const { prepareItems, advise, laneOf } = require('./advisor');
+const { OPGG, TIERS, buildFromGuide, buildFromAnalysis } = require('./opgg');
+const { analyzeKit } = require('./kits');
+const { StatsCollector, createQueries, REGION_NAMES, BRACKETS } = require('./stats');
+const { createPersonal } = require('./personal');
+const { roleWeights, assignRoles } = require('./lanes');
+const { scoutGame } = require('./scout');
+const { scoreCandidates, reasonsFor, dropList } = require('./coach');
+const { createSession } = require('./session');
+const { reviewGame } = require('./review');
+const { explainBuild } = require('./explain');
+const offmeta = require('./offmeta');
+const { roleCoach, climbPlan, focusFrom } = require('./climb');
+const { gamePlan } = require('./plan');
+const { champProfile, damageTypeOf } = require('./advisor');
+const { gameWindowRect } = require('./gamewindow');
+const { skillPlan, nextSkill } = require('./skills');
+const { previewGame } = require('./preview');
+const { AICoach, getAvailableVoices } = require('./ai-coach');
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {}
+
+const DEFAULTS = {
+  autoImportRunes: true,
+  autoImportItems: true, // put the matchup build into the in-game shop as an item set
+  runeTweaks: true,
+  importSpells: true, // set the build's summoner spells whenever runes are imported
+  autoAccept: false, // accept the ready check when a match is found
+  accent: '#36d1c4',
+  reduceMotion: false,
+  alwaysOnTop: false,
+  overlay: true,
+  skillOverlay: true,
+  autoUpdate: true, // restart into a downloaded update as soon as you're not in champion select or a game
+  riotRegion: 'na1',
+  buildTier: 'emerald_plus', // OP.GG rank range for builds when there's no lane opponent to match
+  statsBracket: 'master', // whose games the win rates come from: master, diamond (Diamond+) or emerald (Emerald+)
+  riotKey: '', // encrypted with Windows' data protection when available
+  lpGoal: 0, // LP to win this session (0 = no goal)
+  overlayPos: {}, // where each overlay widget was dragged to: { build: { dx, dy }, skills: { dx, dy } }
+  // AI Coach
+  aiCoachEnabled: false,
+  aiCoachKey: '', // Anthropic API key
+  aiCoachTts: true,
+  aiCoachVoice: '',
+  aiCoachSpeed: 1.15,
+  aiCoachInterval: 4000, // ms between screen captures
+};
+const OVERLAY_HOTKEY = 'CommandOrControl+Shift+D'; // compact -> expanded -> hidden
+const MOVE_HOTKEY = 'CommandOrControl+Shift+M'; // move overlays on/off
+
+const configPath = () => path.join(app.getPath('userData'), 'config.json');
+let config = { ...DEFAULTS };
+let win = null;
+const lcu = new LCU();
+const live = new LiveGame();
+let dd = null;
+let patchDiff = null; // this patch's champion and item changes
+const overlays = {}; // kind -> BrowserWindow
+let overlayMode = 'compact'; // the hotkey cycles compact -> expanded -> hidden
+let moveMode = false; // overlays can be dragged
+let previewForMove = false; // preview started just so there's something to place
+let advice = null; // latest in-game advice
+let previewTimer = null;
+let collector = null;
+let queries = createQueries(null);
+let personal = null; // your own games, from the client's match history
+let opgg = null; // current-patch builds and matchups
+let session = null; // LP per ranked game and how this session is going
+const aiCoach = new AICoach();
+
+function loadConfig() {
+  try {
+    config = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configPath(), 'utf8')) };
+  } catch {
+    config = { ...DEFAULTS };
+  }
+  // Older versions stored a fixed corner instead of a dragged position.
+  delete config.overlaySide;
+  delete config.overlayPosition;
+  if (!config.overlayPos || typeof config.overlayPos !== 'object') config.overlayPos = {};
+}
+
+function saveConfig() {
+  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+  fs.writeFileSync(configPath(), JSON.stringify(config, null, 2));
+}
+
+// IPC handlers that report errors to the page instead of throwing.
+const safe = (fn) => async (...args) => {
+  try {
+    return { ok: true, data: await fn(...args) };
+  } catch (err) {
+    return { ok: false, error: err.message, full: !!err.full };
+  }
+};
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 1040,
+    minHeight: 660,
+    backgroundColor: '#07090d',
+    title: 'DraftWise.lol',
+    frame: false,
+    show: false,
+    alwaysOnTop: !!config.alwaysOnTop,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.once('ready-to-show', () => win.show());
+  // The overlay is a window too; close it with the app so Draftwise actually quits.
+  win.on('closed', () => {
+    for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.destroy();
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+// ---- In-game overlay ----
+// Two small transparent windows above the game: the build strip and the skill order. Clicks pass
+// straight through them, except in move mode, when each can be dragged anywhere. Positions are
+// saved relative to the League window, so they follow it. League has to run in Borderless or
+// Windowed mode for any overlay to show above it.
+const OVERLAY_KINDS = {
+  build: { file: 'overlay.html', width: 310, height: 420 },
+  skills: { file: 'skills-overlay.html', width: 270, height: 110 },
+};
+let gameRect = null; // the League game window, in screen DIPs, when we can find it
+
+// The area overlays live in: the game window's content (below its title bar when windowed).
+function overlayArea() {
+  const display = screen.getPrimaryDisplay().bounds;
+  if (!gameRect) return display;
+  const windowed = gameRect.width < display.width - 4 || gameRect.height < display.height - 4;
+  const bar = windowed ? 31 : 0;
+  return { x: gameRect.x, y: gameRect.y + bar, width: gameRect.width, height: gameRect.height - bar };
+}
+
+function overlayBounds(kind) {
+  const { width, height } = OVERLAY_KINDS[kind];
+  const area = overlayArea();
+  const saved = config.overlayPos[kind];
+  let x;
+  let y;
+  if (saved) {
+    x = area.x + saved.dx;
+    y = area.y + saved.dy;
+  } else if (kind === 'build') {
+    x = area.x + 8; // top-left: empty in League's HUD
+    y = area.y + 10;
+  } else {
+    x = area.x + Math.round((area.width - width) / 2); // centred, above the ability bar
+    y = area.y + area.height - height - Math.round(area.height * 0.19);
+  }
+  // Keep at least part of it inside the game area.
+  x = Math.min(Math.max(x, area.x - width + 60), area.x + area.width - 60);
+  y = Math.min(Math.max(y, area.y), area.y + area.height - 40);
+  return { x: Math.round(x), y: Math.round(y), width, height };
+}
+
+// Keep the overlay inside the game window while a game runs (it can be moved or resized).
+let gameRectTimer = null;
+async function trackGameWindow() {
+  const rect = await gameWindowRect();
+  const dip = rect && process.platform === 'win32' ? screen.screenToDipRect(null, rect) : rect;
+  const changed = JSON.stringify(dip) !== JSON.stringify(gameRect);
+  gameRect = dip;
+  if (changed) syncOverlay();
+}
+function startTrackingGameWindow() {
+  if (gameRectTimer) return;
+  trackGameWindow();
+  gameRectTimer = setInterval(trackGameWindow, 5000);
+}
+function stopTrackingGameWindow() {
+  clearInterval(gameRectTimer);
+  gameRectTimer = null;
+  gameRect = null;
+}
+
+function overlayState() {
+  return { mode: overlayMode, moveMode, skillOverlay: !!config.skillOverlay };
+}
+function sendOverlayState() {
+  const s = overlayState();
+  for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.webContents.send('overlay:state', s);
+  send('overlay:state', s);
+}
+
+function ensureOverlay(kind) {
+  const existing = overlays[kind];
+  if (existing && !existing.isDestroyed()) return existing;
+  const o = new BrowserWindow({
+    ...overlayBounds(kind),
+    transparent: true,
+    frame: false,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  o.setAlwaysOnTop(true, 'screen-saver');
+  o.setIgnoreMouseEvents(!moveMode);
+  o.loadFile(path.join(__dirname, 'renderer', OVERLAY_KINDS[kind].file));
+  o.webContents.on('did-finish-load', () => {
+    o.webContents.send('ingame:advice', advice);
+    o.webContents.send('overlay:state', overlayState());
+  });
+  overlays[kind] = o;
+  return o;
+}
+
+function syncOverlay() {
+  sendOverlayState();
+  for (const kind of Object.keys(OVERLAY_KINDS)) {
+    const want = (moveMode || (!!advice && config.overlay && overlayMode !== 'hidden')) && (kind !== 'skills' || config.skillOverlay);
+    const o = overlays[kind];
+    if (want) {
+      const w = ensureOverlay(kind);
+      if (!dragging[kind]) w.setBounds(overlayBounds(kind));
+      w.setIgnoreMouseEvents(!moveMode);
+      if (!w.isVisible()) w.showInactive();
+    } else if (o && !o.isDestroyed() && o.isVisible()) {
+      o.hide();
+    }
+  }
+}
+
+// Move mode: overlays take the mouse and can be dragged; positions are saved on release.
+async function setMoveMode(on) {
+  moveMode = !!on;
+  if (moveMode && !advice && !live.active) {
+    previewForMove = true;
+    await startPreview();
+  } else if (!moveMode && previewForMove) {
+    previewForMove = false;
+    stopPreview();
+  }
+  syncOverlay();
+  return moveMode;
+}
+const dragging = {};
+ipcMain.on('overlay:drag', (e, dx, dy) => {
+  if (!moveMode) return;
+  const kind = Object.keys(overlays).find((k) => overlays[k].webContents === e.sender);
+  if (!kind) return;
+  dragging[kind] = true;
+  const [x, y] = overlays[kind].getPosition();
+  overlays[kind].setPosition(Math.round(x + dx), Math.round(y + dy));
+});
+ipcMain.on('overlay:dragEnd', (e) => {
+  const kind = Object.keys(overlays).find((k) => overlays[k].webContents === e.sender);
+  if (!kind) return;
+  dragging[kind] = false;
+  const [x, y] = overlays[kind].getPosition();
+  const area = overlayArea();
+  config.overlayPos = { ...config.overlayPos, [kind]: { dx: x - area.x, dy: y - area.y } };
+  saveConfig();
+});
+ipcMain.handle('overlay:move', (_e, on) => setMoveMode(on));
+ipcMain.handle('overlay:reset', () => {
+  config.overlayPos = {};
+  saveConfig();
+  syncOverlay();
+  return true;
+});
+ipcMain.handle('overlay:state', () => overlayState());
+
+// ---- Live game advice ----
+let advisorCtx = null;
+async function getAdvisorCtx() {
+  if (advisorCtx) return advisorCtx;
+  const [bundle, itemJson] = await Promise.all([dd.bundle(), dd.itemData()]);
+  const champs = {};
+  for (const c of bundle.champions) champs[c.id] = c;
+  const { all, pool } = prepareItems(itemJson);
+  advisorCtx = { champs, items: all, pool, kits: {}, stats: queries };
+  return advisorCtx;
+}
+
+// What each champion in the game can actually do, read from their ability descriptions.
+async function loadKits(ctx, game) {
+  const ids = (game.allPlayers || []).map((p) => String(p.rawChampionName || '').split('_').pop()).filter((id) => ctx.champs[id] && !ctx.kits[id]);
+  await Promise.all(ids.map(async (id) => {
+    try {
+      ctx.kits[id] = analyzeKit(await dd.champion(id), ctx.champs[id]);
+    } catch {}
+  }));
+}
+
+// ---- Win-rate data (Riot API) ----
+async function currentPatch() {
+  return String(await dd.latestVersion()).split('.').slice(0, 2).join('.');
+}
+async function refreshQueries() {
+  try {
+    collector.load(await currentPatch(), config.riotRegion, config.statsBracket);
+    queries = createQueries(collector.data);
+    if (advisorCtx) advisorCtx.stats = queries;
+  } catch {}
+}
+function getKey() {
+  if (!config.riotKey) return '';
+  try {
+    return config.riotKey.startsWith('enc:') ? safeStorage.decryptString(Buffer.from(config.riotKey.slice(4), 'base64')) : config.riotKey;
+  } catch {
+    return '';
+  }
+}
+function setKey(key) {
+  key = String(key || '').trim();
+  config.riotKey = !key ? '' : safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(key).toString('base64') : key;
+  saveConfig();
+}
+const QUERY_METHODS = new Set(['mainRole', 'roleShare', 'matchup', 'countersTo', 'matchupsFor', 'itemsFor', 'keystonesFor', 'itemLift', 'itemWinRate']);
+
+ipcMain.handle('stats:info', async () => ({
+  regions: REGION_NAMES,
+  region: config.riotRegion,
+  brackets: Object.fromEntries(Object.entries(BRACKETS).map(([k, v]) => [k, v.label])),
+  bracket: config.statsBracket,
+  hasKey: !!getKey(),
+  patch: await currentPatch().catch(() => ''),
+  status: collector.status(),
+}));
+ipcMain.handle('stats:setKey', (_e, key) => {
+  setKey(key);
+  return !!getKey();
+});
+ipcMain.handle('stats:setRegion', async (_e, region) => {
+  if (!REGION_NAMES[region] || collector.running) return config.riotRegion;
+  config.riotRegion = region;
+  saveConfig();
+  await refreshQueries();
+  return config.riotRegion;
+});
+ipcMain.handle('stats:setBracket', async (_e, bracket) => {
+  if (!BRACKETS[bracket] || collector.running) return config.statsBracket;
+  config.statsBracket = bracket;
+  saveConfig();
+  await refreshQueries();
+  return config.statsBracket;
+});
+ipcMain.handle('stats:collect', async (_e, target) => {
+  const key = getKey();
+  if (!key) return { ok: false, error: 'Add your Riot API key first.' };
+  if (collector.running) return { ok: true };
+  const ctx = await getAdvisorCtx();
+  const finishedItems = new Set(ctx.pool.map((i) => i.id));
+  collector.collect({ key, region: config.riotRegion, patch: await currentPatch(), finishedItems, target: Math.min(Math.max(Number(target) || 2000, 100), 20000), bracket: config.statsBracket });
+  return { ok: true };
+});
+ipcMain.handle('stats:stop', () => collector.stop());
+ipcMain.handle('stats:query', (_e, method, ...args) => {
+  if (!QUERY_METHODS.has(method) || !queries.has) return null;
+  return queries[method](...args);
+});
+ipcMain.handle('stats:summary', () => ({ has: queries.has, matches: queries.matches, patch: queries.patch, region: queries.region, bracketLabel: queries.bracketLabel }));
+
+// Skill order for a champion and role: from ranked data when collected, else typical/estimate.
+const skillPlans = new Map();
+async function getSkillPlan(id, role) {
+  const key = `${id}|${role}|${queries.matches}|${config.buildTier}`;
+  if (skillPlans.has(key)) return skillPlans.get(key);
+  const ctx = await getAdvisorCtx();
+  const champ = ctx.champs[id];
+  if (!champ) return null;
+  const detail = await dd.champion(id);
+  let fromData = queries.has && role ? queries.skillOrder(champ.key, role) : null;
+  if (!fromData && role) {
+    const b = await opggBuild(id, role, null).catch(() => null);
+    if (b && b.skills) fromData = b.skills;
+  }
+  const plan = skillPlan(detail, fromData);
+  if (fromData && !queries.has) plan.from = tierLabel();
+  skillPlans.set(key, plan);
+  return plan;
+}
+ipcMain.handle('data:skillPlan', async (_e, id, role) => {
+  try {
+    return await getSkillPlan(String(id).replace(/[^A-Za-z0-9]/g, ''), String(role || ''));
+  } catch {
+    return null;
+  }
+});
+
+// ---- Builds and matchups (OP.GG) ----
+// The build players win with, for your champion against your lane opponent (or overall when the
+// opponent isn't known), fetched once and cached. The advisor works without it until it arrives.
+const tierLabel = () => TIERS[config.buildTier] || 'Emerald+';
+
+// Resolve offmeta.js item keywords against current DDragon items, return altBuilds entries.
+function resolveOffMeta(champId, items) {
+  const builds = offmeta[champId] || [];
+  return builds.map((build) => {
+    const core = build.itemKeywords
+      .map((kw) => Object.entries(items).find(([, item]) => item.name && item.name.toLowerCase().includes(kw.toLowerCase()))?.[0])
+      .filter(Boolean);
+    return core.length >= 2 ? { label: build.label, note: build.note || '', source: 'curated', core } : null;
+  }).filter(Boolean);
+}
+
+// Returns true when two build core arrays differ meaningfully (first 2 items).
+function coreDiffers(a, b) {
+  return !a || !b || a.length < 2 || b.length < 2 || a[0] !== b[0] || a[1] !== b[1];
+}
+const builds = new Map(); // key -> build | null | Promise
+let selectedBuildCore = null; // { champId, role, core: number[] } set by user in champion select
+function idOfKey(ctx, key) {
+  return Object.values(ctx.champs).find((c) => c.key === Number(key))?.id || null;
+}
+async function opggBuild(meId, role, oppId) {
+  await getAdvisorCtx();
+  const key = `${meId}|${role}|${oppId || ''}|${config.buildTier}`;
+  if (builds.has(key)) return Promise.resolve(builds.get(key)).then((b) => applyBuildOverride(b, meId, role));
+  const p = (async () => {
+    if (oppId) {
+      const g = await opgg.guide(meId, oppId, role).catch(() => null);
+      const b = g ? buildFromGuide(g, 'Emerald+') : null;
+      if (b && b.core.length) return b;
+    }
+    return buildFromAnalysis(await opgg.analysis(meId, role, config.buildTier).catch(() => null), tierLabel());
+  })().then((b) => {
+    builds.set(key, b);
+    return b;
+  }, () => {
+    builds.delete(key);
+    return null;
+  });
+  builds.set(key, p);
+  return p.then((b) => applyBuildOverride(b, meId, role));
+}
+
+// Apply the user's manually selected build core over the fetched build (non-destructively).
+function applyBuildOverride(b, meId, role) {
+  if (!b || !selectedBuildCore) return b;
+  if (selectedBuildCore.champId !== meId) return b;
+  const selRole = cleanRole(selectedBuildCore.role);
+  const curRole = cleanRole(role);
+  if (selRole && curRole && selRole !== curRole) return b;
+  if (!selectedBuildCore.core || selectedBuildCore.core.length < 2) return b;
+  return { ...b, core: selectedBuildCore.core };
+}
+
+ipcMain.handle('build:select', async (_e, champKey, role, core, label) => {
+  if (!champKey || !core) { selectedBuildCore = null; return null; }
+  const ctx = await getAdvisorCtx().catch(() => null);
+  const champId = ctx ? idOfKey(ctx, champKey) : null;
+  if (!champId) { selectedBuildCore = null; return null; }
+  selectedBuildCore = { champId, role: cleanRole(role), core, label };
+  return true;
+});
+
+ipcMain.handle('build:selected', () => selectedBuildCore ? { label: selectedBuildCore.label } : null);
+
+// Your role when the game doesn't say (Practice Tool, some modes): where the champion is played most.
+const mainRoles = new Map();
+async function mainRoleOf(champId) {
+  if (mainRoles.has(champId)) return mainRoles.get(champId);
+  const ctx = await getAdvisorCtx();
+  const c = ctx.champs[champId];
+  if (!c) return '';
+  if (queries.has && queries.mainRole(c.key)) return queries.mainRole(c.key);
+  const pos = await championPositions();
+  const roles = (pos[c.key] || []).length ? pos[c.key] : ROLE_NAMES;
+  let best = '';
+  let most = -1;
+  for (const r of roles) {
+    const lane = await opgg.laneMeta(r).catch(() => ({}));
+    const play = lane[c.name]?.play || 0;
+    if (play > most) { most = play; best = r; }
+  }
+  mainRoles.set(champId, best);
+  return best;
+}
+// The build for this game if it's ready; otherwise starts fetching it and updates the advice when it lands.
+function buildNow(who) {
+  const role = who.role || mainRoles.get(who.me);
+  if (!role) {
+    mainRoleOf(who.me).then(() => live.game && onGameData(live.game)).catch(() => {});
+    return null;
+  }
+  const key = `${who.me}|${role}|${who.opp || ''}|${config.buildTier}`;
+  const b = builds.get(key);
+  if (b && !(b instanceof Promise)) return applyBuildOverride(b, who.me, role);
+  if (!b) opggBuild(who.me, role, who.opp).then((x) => x && live.game && onGameData(live.game));
+  return null;
+}
+// OP.GG rune pages: the one that wins in this matchup, and the most popular overall.
+async function opggRunes(champKey, role, oppKey) {
+  const ctx = await getAdvisorCtx();
+  const me = idOfKey(ctx, champKey);
+  const opp = oppKey ? idOfKey(ctx, oppKey) : null;
+  if (!me) return [];
+  const pages = [];
+  const add = (r, label, kind, vs = '') => {
+    if (!r || !r.primary_rune_ids || r.primary_rune_ids.length < 4 || (r.secondary_rune_ids || []).length < 2 || (r.stat_mod_ids || []).length < 3) return;
+    if (pages.some((p) => p.perkIds[0] === r.primary_rune_ids[0] && p.perkIds[4] === r.secondary_rune_ids[0] && p.perkIds[5] === r.secondary_rune_ids[1])) return;
+    pages.push({
+      primaryStyleId: r.primary_page_id,
+      subStyleId: r.secondary_page_id,
+      perkIds: [...r.primary_rune_ids, ...r.secondary_rune_ids, ...r.stat_mod_ids],
+      keystoneName: r.primary_rune_names?.[0] || '',
+      position: role,
+      source: label,
+      kind,
+      vs,
+      games: r.play || 0,
+      winRate: r.play ? r.win / r.play : null,
+    });
+  };
+  if (opp) {
+    const g = await opgg.guide(me, opp, role).catch(() => null);
+    add(g?.data?.runes?.[0], `Matchup vs ${ctx.champs[opp].name}`, 'matchup', ctx.champs[opp].name);
+  }
+  const a = await opgg.analysis(me, role, config.buildTier).catch(() => null);
+  add(a?.runes, `${tierLabel()} players`, 'meta');
+  return pages;
+}
+
+// What the explanations need to know about an opponent: kit, damage type, ultimate, burst, tankiness.
+async function oppFacts(ctx, oppId) {
+  if (!oppId || !ctx.champs[oppId]) return null;
+  const c = ctx.champs[oppId];
+  const detail = await dd.champion(oppId).catch(() => null);
+  if (detail && !ctx.kits[oppId]) ctx.kits[oppId] = analyzeKit(detail, c);
+  const kit = ctx.kits[oppId] || null;
+  const prof = champProfile(c, kit);
+  return { name: c.name, kit, type: damageTypeOf(c, kit), ult: detail?.spells?.[3]?.name || '', burst: ['Assassin', 'Mage'].includes(c.tags[0]) || (c.tags.includes('Assassin')), tanky: prof.tanky };
+}
+// The top rune pages players use in a matchup, with how each one wins.
+function runeOptions(d) {
+  return (d?.runes || []).slice(0, 3).map((r) => ({ keystone: r.primary_rune_names?.[0] || '', primary: r.primary_page_name, secondary: r.secondary_page_name, games: r.play || 0, winRate: r.play ? r.win / r.play : null, pick: r.pick_rate || 0, perkIds: [...(r.primary_rune_ids || []), ...(r.secondary_rune_ids || []), ...(r.stat_mod_ids || [])] }));
+}
+
+// Champion select and champion pages.
+ipcMain.handle('meta:tiers', () => ({ tiers: TIERS, tier: config.buildTier }));
+ipcMain.handle('meta:setTier', (_e, tier) => {
+  if (TIERS[tier]) {
+    config.buildTier = tier;
+    saveConfig();
+    skillPlans.clear();
+  }
+  return config.buildTier;
+});
+// Every champion's win rate and tier in a lane, keyed by champion key.
+ipcMain.handle('meta:lane', async (_e, role) => {
+  role = cleanRole(role);
+  if (!role) return {};
+  const [lane, ctx] = await Promise.all([opgg.laneMeta(role).catch(() => ({})), getAdvisorCtx()]);
+  const byName = new Map(Object.values(ctx.champs).map((c) => [c.name.toLowerCase(), c.key]));
+  const out = {};
+  for (const [name, v] of Object.entries(lane)) {
+    const key = byName.get(name.toLowerCase());
+    if (key) out[key] = v;
+  }
+  return out;
+});
+// One lane matchup from your side: head-to-head win rate, who has lane advantage, a tip, and the
+// build, runes and starting items that win it.
+ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
+  role = cleanRole(role);
+  const ctx = await getAdvisorCtx();
+  const me = idOfKey(ctx, champKey);
+  const opp = idOfKey(ctx, oppKey);
+  if (!me || !opp || !role) return null;
+  const [g, theirs, aDiamond, aMaster] = await Promise.all([
+    opgg.guide(me, opp, role).catch(() => null),
+    opgg.guide(opp, me, role).catch(() => null),
+    opgg.analysis(me, role, 'diamond_plus').catch(() => null),
+    opgg.analysis(me, role, 'master_plus').catch(() => null),
+  ]);
+  if (!g) return null;
+  const b = buildFromGuide(g, 'Emerald+');
+  const bDiamond = aDiamond ? buildFromAnalysis(aDiamond, 'Diamond+') : null;
+  const bMaster = aMaster ? buildFromAnalysis(aMaster, 'Master+') : null;
+  const altBuilds = [];
+  if (bDiamond && coreDiffers(bDiamond.core, b.core)) altBuilds.push({ label: 'Diamond+ Build', source: 'tier', core: bDiamond.core.slice(0, 3), coreWin: bDiamond.coreWin, coreGames: bDiamond.coreGames });
+  if (bMaster && coreDiffers(bMaster.core, b.core) && (!altBuilds.length || coreDiffers(bMaster.core, altBuilds[0].core))) altBuilds.push({ label: 'Master+ Build', source: 'tier', core: bMaster.core.slice(0, 3), coreWin: bMaster.coreWin, coreGames: bMaster.coreGames });
+  const poolItemsMap = Object.fromEntries(ctx.pool.map((p) => [String(p.id), p]));
+  for (const c of resolveOffMeta(me, poolItemsMap)) {
+    const dup = [b.core, ...altBuilds.map((a) => a.core)].some((ex) => ex.length >= 2 && ex[0] === c.core[0] && ex[1] === c.core[1]);
+    if (!dup) altBuilds.push(c);
+  }
+  const d = g.data;
+  const adv = d.lane_advantage_champion ? Object.values(ctx.champs).find((c) => c.name.toLowerCase() === String(d.lane_advantage_champion).toLowerCase()) : null;
+  return {
+    games: b.games,
+    winRate: b.winRate,
+    laneAdvantage: adv ? adv.key : null,
+    playStyle: d.recommended_play_style || '',
+    tip: d.opponent_champion_tip || '',
+    core: b.core,
+    coreWin: b.coreWin,
+    coreGames: b.coreGames,
+    boots: b.boots.slice(0, 2).map((x) => x.id),
+    bootsData: b.boots.slice(0, 3).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 })),
+    starter: b.starter ? b.starter.ids : [],
+    starterWin: b.starter && b.starter.play ? b.starter.win / b.starter.play : null,
+    starterGames: b.starter ? b.starter.play || 0 : 0,
+    pet: b.pet,
+    pets: b.pets,
+    spells: d.summoner_spells?.[0]?.ids || [],
+    spellWin: d.summoner_spells?.[0]?.play ? d.summoner_spells[0].win / d.summoner_spells[0].play : null,
+    skills: b.skills,
+    skillOptions: (d.skills || []).slice(0, 3).map((s) => ({ order: s.order.join(''), games: s.play, winRate: s.play ? s.win / s.play : 0, pickRate: s.pick_rate || 0 })),
+    scaling: scalingOf(d.game_lengths, theirs?.data?.game_lengths, ctx.champs[opp].name),
+    later: [4, 5, 6].map((s) => (b.slots[s] || []).slice(0, 4).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 }))),
+    why: explainBuild(b, ctx.items, await oppFacts(ctx, opp)),
+    runeOptions: runeOptions(d),
+    spellNames: d.summoner_spells?.[0]?.ids_names || [],
+    spellPick: d.summoner_spells?.[0]?.pick_rate || 0,
+    altBuilds,
+  };
+});
+// Who wins early and who wins late: both champions' win rates by game length, side by side.
+function scalingOf(mine, theirs, oppName) {
+  const at = (rows, len) => (rows || []).find((r) => r.game_length === len)?.rate;
+  const early = at(mine, 0) != null && at(theirs, 0) != null ? at(mine, 0) - at(theirs, 0) : null;
+  const lateLen = at(mine, 40) != null && at(theirs, 40) != null ? 40 : 35;
+  const late = at(mine, lateLen) != null && at(theirs, lateLen) != null ? at(mine, lateLen) - at(theirs, lateLen) : null;
+  if (early == null || late == null) return null;
+  const shift = late - early;
+  let text = '';
+  if (shift >= 0.025) text = `You out-scale ${oppName}: play safe early, you get stronger after 30 minutes.`;
+  else if (shift <= -0.025) text = `${oppName} out-scales you: press your lead and end before 30 minutes.`;
+  else text = `Even scaling: neither of you falls off.`;
+  return { early, late, text };
+}
+
+// Duo partners: the champions that win most with yours in the paired role.
+const PARTNER = { top: 'jungle', jungle: 'middle', middle: 'jungle', bottom: 'utility', utility: 'bottom' };
+ipcMain.handle('meta:synergy', async (_e, champKey, role, allyRole) => {
+  role = cleanRole(role);
+  const ally = cleanRole(allyRole) || PARTNER[role];
+  const ctx = await getAdvisorCtx();
+  const me = idOfKey(ctx, champKey);
+  if (!me || !role || !ally) return { role: ally, list: [] };
+  const list = await opgg.synergy(me, role, ally).catch(() => []);
+  return { role: ally, list: list.filter((x) => x.games >= 100) };
+});
+
+// The matchup build as an item set in the in-game shop: start, core in order, boots, then the
+// options players win with for items 4 to 6.
+ipcMain.handle('items:import', safe(async (_e, champKey, role, oppKey) => {
+  role = cleanRole(role);
+  const ctx = await getAdvisorCtx();
+  const me = idOfKey(ctx, champKey);
+  const opp = oppKey ? idOfKey(ctx, oppKey) : null;
+  if (!me || !role) throw new Error('Pick a champion and role first');
+  const b = await opggBuild(me, role, opp);
+  if (!b || !b.core.length) throw new Error('No build data for this champion and role yet');
+  const pct = (x) => (x == null ? '' : ` ${Math.round(x * 100)}%`);
+  const vs = opp ? ` vs ${ctx.champs[opp].name}` : '';
+  const pickOpts = (s) => (b.slots[s] || []).filter((x) => x.games >= 30 && x.pick >= 0.04 && !b.core.includes(x.id)).slice(0, 4).map((x) => x.id);
+  const blocks = [
+    { type: `Start${b.pet ? ` (${ctx.items[b.pet]?.name || 'jungle pet'})` : ''}${b.starter && b.starter.play ? pct(b.starter.win / b.starter.play) + ' win' : ''}`, items: b.starter ? b.starter.ids : [] },
+    { type: `Core${vs}${b.coreWin ? pct(b.coreWin) + ' win' : ''}`, items: b.core },
+    { type: 'Boots', items: b.boots.filter((x) => x.pick >= 0.05).slice(0, 2).map((x) => x.id) },
+    { type: 'Item 4 options', items: pickOpts(4) },
+    { type: 'Item 5 options', items: pickOpts(5) },
+    { type: 'Item 6 options', items: pickOpts(6) },
+    { type: 'Wards and potions', items: [2055, 2003] },
+  ];
+  await lcu.importItemSet(champKey, `DraftWise: ${ctx.champs[me].name}${vs}`, blocks);
+  return { title: `${ctx.champs[me].name}${vs}` };
+}));
+
+// Best picks into a lane opponent: the opponent's results against every champion in the lane,
+// turned around, and measured against what both champions' usual win rates predict.
+ipcMain.handle('meta:counters', async (_e, oppKey, role, withKey) => {
+  role = cleanRole(role);
+  const ctx = await getAdvisorCtx();
+  const opp = idOfKey(ctx, oppKey);
+  if (!opp || !role) return [];
+  const laneRaw = await opgg.laneMeta(role).catch(() => ({}));
+  const baseByName = Object.fromEntries(Object.entries(laneRaw).map(([n, v]) => [n.toLowerCase(), v.winRate]));
+  let other = withKey ? idOfKey(ctx, withKey) : null;
+  if (!other || other === opp) {
+    const top = Object.keys(laneRaw).map((n) => Object.values(ctx.champs).find((c) => c.name === n)).find((c) => c && c.id !== opp);
+    other = top ? top.id : null;
+  }
+  if (!other) return [];
+  const g = await opgg.guide(opp, other, role).catch(() => null);
+  const rows = g?.data?.counters || [];
+  const oppTotal = rows.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
+  const oppBase = oppTotal[0] ? oppTotal[1] / oppTotal[0] : baseByName[ctx.champs[opp].name.toLowerCase()] || 0.5;
+  return rows.filter((r) => r.play >= 100).map((r) => {
+    const winRate = 1 - r.win / r.play; // the pick's win rate against the opponent
+    const smoothed = (r.play - r.win + 50) / (r.play + 100);
+    const base = baseByName[String(r.champion_name).toLowerCase()] ?? 0.5;
+    const expected = base - oppBase + 0.5;
+    return { championId: r.champion_id, games: r.play, winRate, delta: smoothed - expected, margin: 1.96 * Math.sqrt((winRate * (1 - winRate)) / r.play) };
+  }).sort((a, b) => b.delta - a.delta);
+});
+
+// ---- Before your lane opponent is picked ----
+// The likely field (the champions most played in your lane, minus anyone picked or banned), the
+// picks that do best against that whole field, and the answer to each of the most likely opponents.
+async function countersInto(ctx, oppId, role) {
+  const laneRaw = await opgg.laneMeta(role).catch(() => ({}));
+  const baseByName = Object.fromEntries(Object.entries(laneRaw).map(([n, v]) => [n.toLowerCase(), v.winRate]));
+  const other = Object.keys(laneRaw).map((n) => Object.values(ctx.champs).find((c) => c.name === n)).find((c) => c && c.id !== oppId);
+  if (!other) return [];
+  const g = await opgg.guide(oppId, other.id, role).catch(() => null);
+  const rows = g?.data?.counters || [];
+  const oppTotal = rows.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
+  const oppBase = oppTotal[0] ? oppTotal[1] / oppTotal[0] : 0.5;
+  return rows.filter((r) => r.play >= 100).map((r) => {
+    const winRate = 1 - r.win / r.play;
+    const smoothed = (r.play - r.win + 50) / (r.play + 100);
+    const base = baseByName[String(r.champion_name).toLowerCase()] ?? 0.5;
+    return { championId: r.champion_id, games: r.play, winRate, delta: smoothed - (base - oppBase + 0.5) };
+  }).sort((a, b) => b.delta - a.delta);
+}
+const blindCache = new Map();
+ipcMain.handle('meta:blind', async (_e, role, exclude, pool) => {
+  role = cleanRole(role);
+  if (!role) return null;
+  const ex = new Set((Array.isArray(exclude) ? exclude : []).map(Number));
+  const poolKeys = (Array.isArray(pool) ? pool : []).map(Number).filter((k) => !ex.has(k));
+  const key = `${role}|${[...ex].sort().join(',')}|${poolKeys.join(',')}|${config.buildTier}`;
+  if (blindCache.has(key)) return blindCache.get(key);
+  const p = (async () => {
+    const ctx = await getAdvisorCtx();
+    const byName = new Map(Object.values(ctx.champs).map((c) => [c.name.toLowerCase(), c]));
+    const lane = await opgg.laneMeta(role).catch(() => ({}));
+    const entries = Object.entries(lane).map(([n, v]) => ({ c: byName.get(n.toLowerCase()), v })).filter((x) => x.c && !x.v.rip);
+    // The field: most played first, as chances of facing each.
+    const field = entries.filter((x) => !ex.has(x.c.key)).sort((a, b) => b.v.pickRate - a.v.pickRate).slice(0, 8);
+    const total = field.reduce((n, x) => n + x.v.pickRate, 0) || 1;
+    const fieldOut = field.map((x) => ({ championId: x.c.key, chance: x.v.pickRate / total, pickRate: x.v.pickRate, winRate: x.v.winRate }));
+    // Candidates: the strongest picks this patch plus your pool.
+    const strong = entries.filter((x) => x.v.tier <= 2 && !ex.has(x.c.key)).sort((a, b) => a.v.tier - b.v.tier || b.v.winRate - a.v.winRate).slice(0, 10).map((x) => x.c.key);
+    const cands = [...new Set([...strong, ...poolKeys])].slice(0, 14);
+    const picks = (await Promise.all(cands.map(async (k) => {
+      const id = idOfKey(ctx, k);
+      if (!id) return null;
+      const vs = field.find((x) => x.c.id !== id);
+      if (!vs) return null;
+      const g = await opgg.guide(id, vs.c.id, role).catch(() => null);
+      const rows = g?.data?.counters || [];
+      const base = lane[ctx.champs[id].name]?.winRate ?? 0.5;
+      let wr = 0;
+      let weight = 0;
+      let worst = null;
+      for (const f of fieldOut) {
+        if (f.championId === k) continue;
+        const r = rows.find((x) => x.champion_id === f.championId);
+        const w = r && r.play >= 50 ? (r.win + 25 * base) / (r.play + 25) : base;
+        wr += w * f.chance;
+        weight += f.chance;
+        if (r && r.play >= 50 && f.chance >= 0.06 && (!worst || w < worst.winRate)) worst = { championId: f.championId, winRate: w };
+      }
+      return weight ? { championId: k, fieldWinRate: wr / weight, worst, base, pool: poolKeys.includes(k) } : null;
+    }))).filter(Boolean).sort((a, b) => b.fieldWinRate - a.fieldWinRate);
+    // Be ready for the three most likely opponents.
+    const prep = (await Promise.all(field.slice(0, 3).map(async (f) => {
+      const list = await countersInto(ctx, f.c.id, role).catch(() => []);
+      // A real answer wins the matchup outright (50%+), then by how much more than expected.
+      const best = list.find((c) => !ex.has(c.championId) && c.championId !== f.c.key && c.winRate >= 0.5);
+      const yours = list.find((c) => poolKeys.includes(c.championId) && c.delta > 0 && c.winRate >= 0.5);
+      return { opponent: f.c.key, best: best || null, yours: yours && yours !== best ? yours : null };
+    }))).filter((x) => x.best);
+    return { field: fieldOut, picks, prep };
+  })().catch((err) => {
+    blindCache.delete(key);
+    throw err;
+  });
+  blindCache.set(key, p);
+  return p;
+});
+// A champion's build, runes, skill order and best/worst matchups in a role.
+ipcMain.handle('meta:champion', async (_e, champKey, role) => {
+  role = cleanRole(role);
+  const ctx = await getAdvisorCtx();
+  const me = idOfKey(ctx, champKey);
+  if (!me || !role) return null;
+  const tierIsTop = config.buildTier === 'master_plus' || config.buildTier === 'diamond_plus';
+  const [a, aDiamondChamp, aMasterChamp] = await Promise.all([
+    opgg.analysis(me, role, config.buildTier).catch(() => null),
+    config.buildTier !== 'diamond_plus' && config.buildTier !== 'master_plus' ? opgg.analysis(me, role, 'diamond_plus').catch(() => null) : Promise.resolve(null),
+    !tierIsTop ? opgg.analysis(me, role, 'master_plus').catch(() => null) : Promise.resolve(null),
+  ]);
+  if (!a) return null;
+  const b = buildFromAnalysis(a, tierLabel());
+  const bDiamondChamp = aDiamondChamp ? buildFromAnalysis(aDiamondChamp, 'Diamond+') : null;
+  const bMasterChamp = aMasterChamp ? buildFromAnalysis(aMasterChamp, 'Master+') : null;
+  const altBuildsChamp = [];
+  if (bDiamondChamp && coreDiffers(bDiamondChamp.core, b.core)) altBuildsChamp.push({ label: 'Diamond+ Build', source: 'tier', core: bDiamondChamp.core.slice(0, 3), coreWin: bDiamondChamp.coreWin, coreGames: bDiamondChamp.coreGames });
+  if (bMasterChamp && coreDiffers(bMasterChamp.core, b.core) && (!altBuildsChamp.length || coreDiffers(bMasterChamp.core, altBuildsChamp[0].core))) altBuildsChamp.push({ label: 'Master+ Build', source: 'tier', core: bMasterChamp.core.slice(0, 3), coreWin: bMasterChamp.coreWin, coreGames: bMasterChamp.coreGames });
+  const poolItemsMapChamp = Object.fromEntries(ctx.pool.map((p) => [String(p.id), p]));
+  for (const c of resolveOffMeta(me, poolItemsMapChamp)) {
+    const dup = [b.core, ...altBuildsChamp.map((alt) => alt.core)].some((ex) => ex.length >= 2 && ex[0] === c.core[0] && ex[1] === c.core[1]);
+    if (!dup) altBuildsChamp.push(c);
+  }
+  const avg = a.summary?.average_stats || {};
+  const nameMap = new Map(Object.values(ctx.champs).map((c) => [c.name.toLowerCase(), c.key]));
+  const mu = (xs) => (xs || []).slice(0, 8).map((x) => {
+    const key = nameMap.get(String(x.champion_name || '').toLowerCase());
+    return key ? { championId: key, games: x.play, winRate: x.my_win_rate } : null;
+  }).filter(Boolean);
+  return {
+    source: tierLabel(),
+    games: avg.play || 0,
+    winRate: avg.win_rate ?? null,
+    pickRate: avg.pick_rate ?? null,
+    banRate: avg.ban_rate ?? null,
+    tier: avg.tier ?? null,
+    rank: avg.rank ?? null,
+    core: b.core,
+    coreWin: b.coreWin,
+    coreGames: b.coreGames,
+    boots: b.boots.map((x) => x.id),
+    bootsData: b.boots.slice(0, 3).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 })),
+    later: [4, 5, 6].map((s) => (b.slots[s] || []).slice(0, 4).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 }))),
+    starter: b.starter ? b.starter.ids : [],
+    starterWin: b.starter && b.starter.play ? b.starter.win / b.starter.play : null,
+    starterGames: b.starter ? b.starter.play || 0 : 0,
+    pet: b.pet,
+    skills: b.skills,
+    skillOptions: (a.skills || []).slice(0, 3).map((s) => ({ order: (s.order || []).join(''), games: s.play, winRate: s.play ? s.win / s.play : 0, pickRate: s.pick_rate || 0 })),
+    runeOptions: runeOptions(a),
+    spells: a.summoner_spells?.[0]?.ids || [],
+    strong: mu(a.strong_counters),
+    weak: mu(a.weak_counters),
+    why: explainBuild(b, ctx.items, null),
+    altBuilds: altBuildsChamp,
+  };
+});
+
+// Only send advice when something in it changed (the clock alone doesn't count; the overlay keeps
+// time itself), so the overlay never redraws for nothing.
+let lastAdviceKey = '';
+function publishAdvice(next) {
+  const key = next ? JSON.stringify({ ...next, gameTime: 0 }) : '';
+  if (key === lastAdviceKey && next) {
+    advice = next;
+    return;
+  }
+  lastAdviceKey = key;
+  advice = next;
+  send('ingame:advice', advice);
+  for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.webContents.send('ingame:advice', advice);
+  syncOverlay();
+}
+
+// Always work on the newest game state: if an update arrives while one is being worked out, only
+// the latest is processed next (no queue of stale updates).
+let computing = false;
+let pendingGame = null;
+async function onGameData(game, isPreview = false) {
+  if (computing) {
+    pendingGame = { game, isPreview };
+    return;
+  }
+  computing = true;
+  try {
+    await computeAdvice(game, isPreview);
+  } finally {
+    computing = false;
+    if (pendingGame) {
+      const next = pendingGame;
+      pendingGame = null;
+      onGameData(next.game, next.isPreview);
+    }
+  }
+}
+
+// Farming targets (what Emerald-level players average), per minute and at 10 minutes. Supports get a
+// vision score target instead.
+const CS_TARGET = { top: 7.0, jungle: 6.0, middle: 7.2, bottom: 7.5 };
+const CS10_TARGET = { top: 70, jungle: 60, middle: 72, bottom: 75 };
+let cs10 = null; // your CS when the clock passed 10:00 this game
+let winHistory = []; // [{ t: seconds, c: chance }] every 30 s of game time, for the trend line
+
+async function computeAdvice(game, isPreview) {
+  try {
+    const ctx = await getAdvisorCtx();
+    await loadKits(ctx, game);
+    const who = laneOf(game, ctx.champs);
+    const build = who ? buildNow(who) : null;
+    const a = advise(game, { ...ctx, build });
+    if (a) {
+      // Which ability to level now, from the live ranks and level.
+      const plan = await getSkillPlan(a.me.id, a.me.position).catch(() => null);
+      if (plan) {
+        const ab = game.activePlayer?.abilities || {};
+        const ranks = { Q: ab.Q?.abilityLevel || 0, W: ab.W?.abilityLevel || 0, E: ab.E?.abilityLevel || 0, R: ab.R?.abilityLevel || 0 };
+        const level = game.activePlayer?.level || a.me.level || 1;
+        a.skills = { ...plan, ranks, level, next: nextSkill(plan, ranks, level) };
+      }
+    }
+    if (a) {
+      const role = a.me.position || mainRoles.get(a.me.id) || '';
+      if (!isPreview && a.gameTime >= 600 && cs10 == null) cs10 = a.me.cs;
+      a.farm = {
+        role,
+        cs: a.me.cs,
+        ward: a.me.ward,
+        target: CS_TARGET[role] ?? null,
+        wardTarget: role === 'utility' ? 1.2 : null,
+        cs10: isPreview ? (a.gameTime >= 600 && a.gameTime < 1200 ? Math.round((a.me.cs * 600) / a.gameTime) : null) : cs10,
+        cs10Target: CS10_TARGET[role] ?? null,
+      };
+    }
+    if (a) {
+      const w = winChance(game, ctx.items);
+      if (w) {
+        const slot = Math.floor(w.gameTime / 30) * 30;
+        if (winHistory.length && slot < winHistory[winHistory.length - 1].t) winHistory = [];
+        if (!winHistory.length || winHistory[winHistory.length - 1].t !== slot) winHistory.push({ t: slot, c: w.chance });
+        else winHistory[winHistory.length - 1].c = w.chance;
+        a.win = { ...w, history: winHistory.slice(-80) };
+      }
+    }
+    // A preview update that finishes after the preview was stopped (or a real game started) is dropped.
+    if (isPreview && (!previewTimer || live.active)) return;
+    publishAdvice(a ? { ...a, preview: isPreview } : null);
+  } catch {}
+}
+
+live.on('data', (game) => {
+  if (previewTimer) stopPreview(); // a real game beats the preview
+  startTrackingGameWindow();
+  onGameData(game);
+  aiCoach.onGameData(game);
+});
+live.on('end', () => {
+  cs10 = null;
+  winHistory = [];
+  stopTrackingGameWindow();
+  overlayMode = 'compact';
+  publishAdvice(null);
+  aiCoach.onGameEnd();
+});
+
+async function startPreview() {
+  stopPreview();
+  const startedAt = Date.now();
+  const tick = async () => onGameData(previewGame(await getAdvisorCtx(), startedAt), true);
+  await tick();
+  previewTimer = setInterval(tick, 2000);
+}
+function stopPreview() {
+  if (!previewTimer) return;
+  if (moveMode && previewForMove && !live.active) return;
+  clearInterval(previewTimer);
+  previewTimer = null;
+  if (!live.active) publishAdvice(null);
+}
+
+ipcMain.handle('ingame:current', () => advice);
+ipcMain.handle('ingame:preview', async (_e, on) => {
+  if (on) await startPreview();
+  else stopPreview();
+  return advice;
+});
+
+// ---- Window controls (the window is frameless) ----
+ipcMain.on('window:minimize', () => win && win.minimize());
+ipcMain.on('window:maximize', () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()));
+ipcMain.on('window:close', () => win && win.close());
+
+// ---- Settings ----
+ipcMain.handle('config:get', () => config);
+ipcMain.handle('config:set', (_e, patch) => {
+  config = { ...config, ...patch };
+  saveConfig();
+  if ('alwaysOnTop' in patch && win) win.setAlwaysOnTop(!!config.alwaysOnTop);
+  if ('overlay' in patch || 'skillOverlay' in patch) syncOverlay();
+  if ('lpGoal' in patch && session) send('session:updated', session.summary(config.lpGoal));
+  return config;
+});
+
+// ---- Riot static data ----
+ipcMain.handle('data:bundle', () => dd.bundle());
+ipcMain.handle('data:champion', (_e, id) => dd.champion(String(id).replace(/[^A-Za-z0-9]/g, '')));
+ipcMain.handle('data:kits', async (_e, ids) => {
+  const ctx = await getAdvisorCtx();
+  const wanted = (Array.isArray(ids) ? ids : []).map(String).filter((id) => ctx.champs[id]).slice(0, 10);
+  await loadKits(ctx, { allPlayers: wanted.map((id) => ({ rawChampionName: `x_${id}` })) });
+  return Object.fromEntries(wanted.filter((id) => ctx.kits[id]).map((id) => [id, ctx.kits[id]]));
+});
+
+// ---- League client ----
+const status = () => ({ connected: lcu.connected, phase: lcu.phase, summoner: lcu.summoner });
+
+// ---- Post-game review ----
+// Your newest game, reviewed once (its timeline comes from the client).
+async function reviewLatest() {
+  for (let i = 0; i < 4; i++) if (!(await reviewOne())) break; // newest first, a few per sync
+}
+async function reviewOne() {
+  try {
+    const g = personal.needsReview();
+    if (!g || !lcu.connected) return false;
+    if ((g.duration || 0) < 15 * 60) { personal.markNoReview(g.id); return true; } // too short to judge
+    const [full, timeline, ctx] = await Promise.all([lcu.get(`/lol-match-history/v1/games/${g.id}`), lcu.get(`/lol-match-history/v1/game-timelines/${g.id}`), getAdvisorCtx()]);
+    const byKey = Object.fromEntries(Object.values(ctx.champs).map((c) => [c.key, c.name]));
+    const r = reviewGame(full, timeline, lcu.summoner.puuid, (k) => byKey[k] || 'your opponent');
+    if (!r) { personal.markNoReview(g.id); return true; }
+    personal.saveReview(g.id, r);
+    send('review:updated', personal.latestReview());
+    return true;
+  } catch {
+    return false;
+  }
+}
+ipcMain.handle('review:latest', () => personal.latestReview());
+ipcMain.handle('personal:tilt', () => personal.tilt());
+
+// ---- LP and session ----
+const gameEndTime = (gameId) => {
+  const g = personal.all().find((x) => x.id === gameId);
+  return g && g.created ? g.created + (g.duration || 0) * 1000 : null;
+};
+async function updateSession() {
+  try {
+    await session.update(lcu, { timeOf: gameEndTime });
+    send('session:updated', session.summary(config.lpGoal)); // also the first time, once your account is loaded
+  } catch {}
+}
+ipcMain.handle('session:summary', () => session.summary(config.lpGoal));
+
+// ---- Your games ----
+// The client only lists your latest 20 games, so new ones are saved when the client connects and
+// after each game; the history (and everything learned from it) grows the more you play.
+let syncedFor = '';
+let lastPhase = 'None';
+async function syncPersonal() {
+  if (!lcu.connected || !lcu.summoner?.puuid) return;
+  personal.load(lcu.summoner.puuid);
+  try {
+    await personal.sync(lcu);
+  } catch {}
+  send('personal:updated', personal.summary());
+  await updateSession();
+  await reviewLatest();
+  prewarmCoach();
+}
+// Accepts a found match after a short pause, unless you already answered it yourself.
+async function autoAcceptMatch() {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await new Promise((r) => setTimeout(r, attempt ? 1000 : 1500));
+    if (!config.autoAccept || lcu.phase !== 'ReadyCheck') return;
+    const rc = await lcu.get('/lol-matchmaking/v1/ready-check').catch(() => null);
+    if (!rc || rc.state !== 'InProgress') continue;
+    if (rc.playerResponse && rc.playerResponse !== 'None') return;
+    const ok = await lcu.request('POST', '/lol-matchmaking/v1/ready-check/accept').then(() => true, () => false);
+    if (ok) return send('readycheck:accepted');
+  }
+}
+
+lcu.on('status', (s) => {
+  send('lcu:status', s);
+  if (s.phase === 'ReadyCheck' && lastPhase !== 'ReadyCheck' && config.autoAccept) autoAcceptMatch();
+  if (s.connected && s.summoner?.puuid && s.summoner.puuid !== syncedFor) {
+    syncedFor = s.summoner.puuid;
+    syncPersonal();
+  }
+  if (!s.connected) syncedFor = '';
+  // Game over: the result shows up in the match history at the end-of-game screen.
+  if (s.phase === 'EndOfGame' && lastPhase !== 'EndOfGame') setTimeout(checkForUpdates, 20000); // new versions arrive between games
+  // The client can take a little while to post the LP change after a ranked game.
+  if (s.phase === 'EndOfGame' && lastPhase !== 'EndOfGame') [20000, 60000].forEach((ms) => setTimeout(updateSession, ms));
+  if (s.phase === 'EndOfGame' || (['InProgress', 'WaitingForStats', 'PreEndOfGame'].includes(lastPhase) && !['InProgress', 'WaitingForStats', 'PreEndOfGame', 'Reconnect'].includes(s.phase))) {
+    setTimeout(syncPersonal, 3000);
+  }
+  if (['InProgress', 'GameStart'].includes(s.phase)) setTimeout(() => runScout(), 1500);
+  if (s.phase === 'ChampSelect' && scouting) {
+    scouting = null;
+    send('scout:update', null);
+  }
+  lastPhase = s.phase;
+});
+
+const ROLE_NAMES = ['top', 'jungle', 'middle', 'bottom', 'utility'];
+const cleanRole = (r) => (ROLE_NAMES.includes(r) ? r : '');
+const cleanId = (v) => Number(v) || 0;
+ipcMain.handle('personal:summary', () => {
+  const sum = personal.summary();
+  const roles = Object.fromEntries(ROLE_NAMES.map((r) => [r, personal.pool(r).slice(0, 6)]));
+  return { ...sum, roleCounts: sum.roles, pool: personal.pool('').slice(0, 10), roles, toughest: personal.toughest('', 6) };
+});
+// Everything personal for champion select: your best picks in the role, your record against the
+// lane opponent, and who beats you (ban ideas).
+ipcMain.handle('personal:select', (_e, role, oppId, champId) => {
+  role = cleanRole(role);
+  return {
+    games: personal.summary().games,
+    pool: personal.pool(role).slice(0, 8),
+    versus: oppId ? personal.versus(cleanId(oppId), cleanId(champId) || null) : null,
+    toughest: personal.toughest(role, 4),
+  };
+});
+// The client's usual roles per champion; saved so they're known even before the client connects.
+const positionsPath = () => path.join(app.getPath('userData'), 'positions.json');
+let positionsCache = null;
+async function championPositions() {
+  try {
+    const p = await lcu.championPositions();
+    if (Object.keys(p).length && !positionsCache) fs.writeFile(positionsPath(), JSON.stringify(p), () => {});
+    if (Object.keys(p).length) positionsCache = p;
+  } catch {}
+  if (!positionsCache) {
+    try {
+      positionsCache = JSON.parse(fs.readFileSync(positionsPath(), 'utf8'));
+    } catch {}
+  }
+  return positionsCache || {};
+}
+// ---- Tier list ----
+// Every champion in a lane for a rank range: OP.GG's own lane list for Emerald+ (one request), or
+// each champion's stats at the chosen rank (one request per champion, results streamed in as they
+// arrive and cached for hours).
+const TIERLIST_RANKS = { all: 'All ranks', iron: 'Iron', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum', emerald: 'Emerald', diamond: 'Diamond', gold_plus: 'Gold+', platinum_plus: 'Platinum+', emerald_plus: 'Emerald+', diamond_plus: 'Diamond+', master_plus: 'Master+' };
+const tierLists = new Map();
+function tierList(role, rank) {
+  const key = `${role}|${rank}`;
+  if (tierLists.has(key)) return tierLists.get(key);
+  const p = (async () => {
+    const ctx = await getAdvisorCtx();
+    const byName = new Map(Object.values(ctx.champs).map((c) => [c.name.toLowerCase(), c]));
+    const lane = await opgg.laneMeta(role);
+    const entries = Object.entries(lane).map(([name, v]) => ({ c: byName.get(name.toLowerCase()), v })).filter((x) => x.c);
+    if (rank === 'emerald_plus') {
+      return entries.map(({ c, v }) => ({ championId: c.key, tier: v.tier, rank: v.rank, winRate: v.winRate, pickRate: v.pickRate, banRate: v.banRate, games: v.play, roleRate: v.roleRate }));
+    }
+    const rows = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < entries.length) {
+        const { c } = entries[next++];
+        const s = await opgg.positionStats(c.id, role, rank).catch(() => null);
+        if (s && s.play >= 100) rows.push({ championId: c.key, tier: s.tier, rank: s.rank, winRate: s.winRate, pickRate: s.pickRate, banRate: s.banRate, games: s.play, roleRate: s.roleRate });
+        send('meta:tierlist-progress', { role, rank, done: next, total: entries.length, rows });
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    return rows;
+  })().catch((err) => {
+    tierLists.delete(key);
+    throw err;
+  });
+  tierLists.set(key, p);
+  return p;
+}
+ipcMain.handle('meta:tierlistRanks', () => TIERLIST_RANKS);
+ipcMain.handle('meta:tierlist', async (_e, role, rank) => {
+  role = cleanRole(role);
+  if (!role || !TIERLIST_RANKS[rank]) return [];
+  return tierList(role, rank).catch(() => []);
+});
+
+// A player's season record (OP.GG public profile), by Riot ID, on your server.
+async function playerProfile(gameName, tagLine) {
+  const region = await lcu.region();
+  return region ? opgg.profile(gameName, tagLine, region) : null;
+}
+
+// ---- Loading-screen scouting ----
+// From the loading screen on: everyone's rank, experience on their champion, autofill and streaks.
+let scouting = null;
+let scoutingFor = 0;
+async function runScout(force = false) {
+  if (!lcu.connected) return null;
+  try {
+    const game = await lcu.gamePlayers();
+    if (!game || (!force && game.gameId === scoutingFor)) return scouting;
+    scoutingFor = game.gameId;
+    return await scoutGame(lcu, (r) => {
+      scouting = r;
+      send('scout:update', scouting);
+      for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.webContents.send('scout:update', scouting);
+    }, playerProfile);
+  } catch {
+    return scouting;
+  }
+}
+ipcMain.handle('scout:current', () => scouting);
+const allyMastery = new Map();
+ipcMain.handle('select:allies', async (_e, list) => {
+  const out = {};
+  await Promise.all((Array.isArray(list) ? list : []).slice(0, 5).map(async (x) => {
+    if (!x || !x.puuid || !x.championId) return;
+    if (!allyMastery.has(x.puuid)) allyMastery.set(x.puuid, lcu.masteryOf(x.puuid).catch(() => ({})));
+    const m = await allyMastery.get(x.puuid);
+    out[x.puuid] = m[x.championId]?.points || 0;
+  }));
+  return out;
+});
+
+// What you're queued for: queue, your roles, party size, and the search timer while in queue.
+ipcMain.handle('lcu:queue', async () => {
+  if (!lcu.connected) return null;
+  const [search, lobby] = await Promise.all([lcu.get('/lol-matchmaking/v1/search').catch(() => null), lcu.get('/lol-lobby/v2/lobby').catch(() => null)]);
+  const me = lobby?.localMember || {};
+  return {
+    queueId: lobby?.gameConfig?.queueId || search?.queueId || 0,
+    positions: [me.firstPositionPreference, me.secondPositionPreference].map((x) => String(x || '').toLowerCase()).filter((x) => ROLE_NAMES.includes(x)),
+    party: (lobby?.members || []).length,
+    search: search && search.isCurrentlyInQueue ? { timeInQueue: search.timeInQueue || 0, estimated: search.estimatedQueueTime || 0, state: search.searchState } : null,
+  };
+});
+ipcMain.handle('scout:refresh', () => runScout(true));
+
+
+// ---- Climbing: role coach, climb plan, game plan ----
+// Each champion's main role this patch (where it's played most), for sorting your season by role.
+let champRoles = null;
+async function champRoleMap(ctx) {
+  if (champRoles) return champRoles;
+  const byName = new Map(Object.values(ctx.champs).map((c) => [c.name.toLowerCase(), c.key]));
+  const best = {};
+  for (const r of ROLE_NAMES) {
+    const lane = await opgg.laneMeta(r).catch(() => ({}));
+    for (const [name, v] of Object.entries(lane)) {
+      const key = byName.get(name.toLowerCase());
+      if (key && (!best[key] || v.play > best[key].play)) best[key] = { role: r, play: v.play };
+    }
+  }
+  const map = Object.fromEntries(Object.entries(best).map(([k, v]) => [k, v.role]));
+  if (Object.keys(map).length > 50) champRoles = map; // not when the lane lists failed to load
+  return map;
+}
+let rolesCache = null;
+ipcMain.handle('coach:roles', async () => {
+  if (rolesCache && Date.now() - rolesCache.at < 30 * 60 * 1000 && rolesCache.games === personal.summary().games) return rolesCache.value;
+  const ctx = await getAdvisorCtx();
+  const s = lcu.summoner;
+  const prof = s && s.gameName && s.tagLine ? await playerProfile(s.gameName, s.tagLine).catch(() => null) : null;
+  const value = roleCoach(prof ? prof.champs : {}, await champRoleMap(ctx), personal.all());
+  rolesCache = { at: Date.now(), games: personal.summary().games, value };
+  return value;
+});
+ipcMain.handle('coach:climb', () => {
+  const sum = session.summary(config.lpGoal);
+  const of = (q) => (sum[q] ? climbPlan(sum[q].current, sum[q].games || []) : null);
+  return { plans: { solo: of('solo'), flex: of('flex') }, focus: focusFrom(personal.reviews(10)) };
+});
+
+// Game plan from the players in the current game (scouting has their champions and flags).
+const plans = new Map();
+async function slopeOf(champId, oppId, role) {
+  if (!champId || !oppId || !role) return null;
+  const g = await opgg.guide(champId, oppId, role).catch(() => null);
+  const rows = g?.data?.game_lengths || [];
+  const at = (len) => rows.find((r) => r.game_length === len)?.rate;
+  const early = at(0);
+  const late = at(40) ?? at(35);
+  return early != null && late != null ? late - early : null;
+}
+ipcMain.handle('plan:game', async () => {
+  if (!scouting || !scouting.players || !scouting.players.length) return null;
+  const doneFlags = scouting.players.filter((p) => !p.loading).length;
+  const key = `${scouting.gameId}|${doneFlags}`;
+  if (plans.has(key)) return plans.get(key);
+  const p = (async () => {
+    const ctx = await getAdvisorCtx();
+    const byKey = Object.fromEntries(Object.values(ctx.champs).map((c) => [c.key, c]));
+    const players = await Promise.all(scouting.players.map(async (sp) => {
+      const c = byKey[sp.championId];
+      if (!c) return null;
+      if (!ctx.kits[c.id]) ctx.kits[c.id] = analyzeKit(await dd.champion(c.id), c);
+      const kit = ctx.kits[c.id];
+      const opp = scouting.players.find((x) => x.ally !== sp.ally && x.position && x.position === sp.position);
+      const oppC = opp ? byKey[opp.championId] : null;
+      return {
+        ally: sp.ally,
+        isMe: sp.isMe,
+        position: sp.position,
+        name: c.name,
+        flags: sp.tags || [],
+        oppId: oppC ? oppC.id : null,
+        champ: { name: c.name, tags: c.tags, ranged: kit.ranged, hardCc: kit.hardCc.length, heals: kit.heals.length > 0, shields: kit.shields.length > 0, type: damageTypeOf(c, kit), tank: c.tags.includes('Tank') || champProfile(c, kit).tanky, slope: await slopeOf(c.id, oppC ? oppC.id : null, sp.position) },
+        id: c.id,
+      };
+    }));
+    const list = players.filter(Boolean);
+    const me = list.find((x) => x.isMe);
+    let myLane = null;
+    if (me && me.oppId && me.position) {
+      const g = await opgg.guide(me.id, me.oppId, me.position).catch(() => null);
+      const d = g?.data;
+      const oppName = ctx.champs[me.oppId].name;
+      const b = g ? buildFromGuide(g, 'Emerald+') : null;
+      const adv = String(d?.lane_advantage_champion || '').toLowerCase();
+      const bits = [b && b.games >= 100 && b.winRate != null ? `${Math.round(b.winRate * 100)}% win rate for your champion here` : '', adv ? (adv === oppName.toLowerCase() ? `${oppName} has the lane advantage, so farm safely early` : 'you have the lane advantage, so push it') : ''].filter(Boolean);
+      const short = [b && b.games >= 100 && b.winRate != null ? `${Math.round(b.winRate * 100)}% matchup` : '', adv ? (adv === oppName.toLowerCase() ? `${oppName} wins lane early: farm safely` : 'you win lane early: push') : ''].filter(Boolean);
+      if (bits.length) myLane = { text: `vs ${oppName}: ${bits.join('; ')}.`, short: `vs ${oppName}: ${short.join(' · ')}` };
+    }
+    return gamePlan(list, myLane);
+  })().catch((err) => {
+    plans.delete(key);
+    throw err;
+  });
+  plans.set(key, p);
+  return p;
+});
+
+// ---- Champion pool coach ----
+const coachCache = new Map();
+function coachPool(role) {
+  const key = `${role}|${personal.summary().games}|${config.buildTier}`;
+  if (!coachCache.has(key)) coachCache.set(key, computeCoachPool(role).catch((err) => { coachCache.delete(key); throw err; }));
+  return coachCache.get(key);
+}
+async function computeCoachPool(role) {
+  const ctx = await getAdvisorCtx();
+  const champs = Object.values(ctx.champs);
+  const [mastery, lane, positions] = await Promise.all([lcu.connected ? lcu.masteryOf().catch(() => ({})) : {}, opgg.laneMeta(role).catch(() => ({})), championPositions()]);
+  const cands = scoreCandidates({ role, pool: personal.pool(role), mastery, lane, champs, positions });
+  if (!cands.length) return { role, main: null, backups: [] };
+  const main = cands[0];
+  // Backups: strong picks that also beat the main's worst matchups.
+  const a = await opgg.analysis(main.id, role, config.buildTier).catch(() => null);
+  const weak = (a?.weak_counters || []).map((w) => ({ key: w.champion_id, name: w.champion_name })).slice(0, 3);
+  const others = cands.slice(1, 7);
+  await Promise.all(others.map(async (c) => {
+    c.coverage = 0;
+    c.covers = [];
+    if (!weak.length) return;
+    const g = await opgg.guide(c.id, idOfKey(ctx, weak[0].key) || main.id, role).catch(() => null);
+    const rows = g?.data?.counters || [];
+    const vs = weak.map((w) => rows.find((r) => r.champion_id === w.key)).filter((r) => r && r.play >= 50);
+    if (!vs.length) return;
+    c.coverage = vs.reduce((n, r) => n + (r.win / r.play - 0.5), 0) / vs.length;
+    c.covers = vs.filter((r) => r.win / r.play >= 0.5).map((r) => `${r.champion_name} ${Math.round((r.win / r.play) * 100)}%`);
+  }));
+  const backups = others.map((c) => ({ ...c, total: c.score + (c.coverage || 0) * 40 })).sort((x, y) => y.total - x.total).slice(0, 2);
+  const out = {
+    role,
+    main: { ...main, reasons: reasonsFor(main), weak: weak.map((w) => w.name) },
+    backups: backups.map((b) => ({ ...b, reasons: [...reasonsFor(b), ...(b.covers && b.covers.length ? [`covers ${main.name}'s bad matchups (${b.covers.join(', ')})`] : [])] })),
+    // Champions you know well that are weak this patch.
+    offMeta: cands.filter((c) => c.points >= 80000 && c.meta && c.meta.tier >= 4 && c !== main && !backups.some((b) => b.championId === c.championId)).map((c) => ({ championId: c.championId, name: c.name, verdict: 'offmeta', text: `${Math.round(c.points / 1000)}k mastery, but ${c.meta.tierName} tier this patch (${Math.round(c.meta.winRate * 100)}% win rate): your pool wins more right now.` })),
+  };
+  return out;
+}
+// Worked out in the background once your games are loaded, so it's ready by champion select.
+function prewarmCoach() {
+  const sum = personal.summary();
+  Object.entries(sum.roles || {}).filter(([r]) => ROLE_NAMES.includes(r)).sort((a, b) => b[1] - a[1]).slice(0, 2).forEach(([r]) => coachPool(r).catch(() => {}));
+}
+ipcMain.handle('coach:pool', async () => {
+  const sum = personal.summary();
+  const roles = Object.entries(sum.roles || {}).filter(([r]) => ROLE_NAMES.includes(r)).sort((a, b) => b[1] - a[1]).map(([r]) => r).slice(0, 2);
+  if (!roles.length) roles.push('middle');
+  const [pools, laneList, ctx] = await Promise.all([
+    Promise.all(roles.map((r) => coachPool(r).catch(() => ({ role: r, main: null, backups: [] })))),
+    Promise.all(ROLE_NAMES.map((r) => opgg.laneMeta(r).catch(() => ({})))),
+    getAdvisorCtx(),
+  ]);
+  const byKey = Object.fromEntries(Object.values(ctx.champs).map((c) => [c.key, c]));
+  const lanes = Object.fromEntries(ROLE_NAMES.map((r, i) => [r, laneList[i]]));
+  const drop = dropList(personal.pool(''), lanes, byKey);
+  for (const p of pools) for (const o of p.offMeta || []) if (!drop.some((d) => d.championId === o.championId)) drop.push(o);
+  return { pools, drop };
+});
+// Your coach pool for one role (champion select marks these).
+ipcMain.handle('coach:role', async (_e, role) => {
+  role = cleanRole(role);
+  if (!role) return [];
+  const p = await coachPool(role).catch(() => null);
+  return p && p.main ? [p.main.championId, ...p.backups.map((b) => b.championId)] : [];
+});
+
+// OP.GG role-rate cache: champKey → { top, jungle, middle, bottom, utility } (play fraction per role).
+// Built from laneMeta roleRate which reflects actual ranked game frequency — far more accurate than
+// Riot's LCU position list, which just lists roles a champ *can* play with no frequency data.
+let opggRoleRates = null;
+let opggRoleRatesFetch = null;
+async function loadOpggRoleRates() {
+  if (opggRoleRates) return opggRoleRates;
+  if (opggRoleRatesFetch) return opggRoleRatesFetch;
+  opggRoleRatesFetch = (async () => {
+    const ctx = await getAdvisorCtx();
+    // Normalize champion names the same way opgg.js does so lookups match.
+    const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const byClean = new Map(Object.values(ctx.champs).map((c) => [clean(c.name), c]));
+    const laneData = await Promise.all(ROLE_NAMES.map((r) => opgg.laneMeta(r).catch(() => ({}))));
+    const out = {};
+    laneData.forEach((lane, li) => {
+      const role = ROLE_NAMES[li];
+      for (const [name, v] of Object.entries(lane)) {
+        const c = byClean.get(clean(name));
+        if (!c) continue;
+        if (!out[c.key]) out[c.key] = { top: 0, jungle: 0, middle: 0, bottom: 0, utility: 0 };
+        out[c.key][role] = v.roleRate || 0;
+      }
+    });
+    // Normalize rows so they sum to 1 (roleRate values from OP.GG should already, but guard against gaps).
+    for (const k of Object.keys(out)) {
+      const total = Object.values(out[k]).reduce((a, b) => a + b, 0);
+      if (total > 0.01) for (const r of ROLE_NAMES) out[k][r] = (out[k][r] || 0) / total;
+    }
+    opggRoleRates = out;
+    return out;
+  })().catch(() => null);
+  return opggRoleRatesFetch;
+}
+
+// Who plays which role on the enemy team. enemies: [{ key, position }] (position is usually hidden).
+ipcMain.handle('select:enemyRoles', async (_e, enemies) => {
+  const list = (Array.isArray(enemies) ? enemies : []).slice(0, 5).map((x) => ({ key: cleanId(x?.key), position: cleanRole(x?.position) }));
+  const known = list.filter((x) => x.key);
+  if (!known.length) return [];
+  const [pos, ctx, opggRates] = await Promise.all([championPositions(), getAdvisorCtx(), loadOpggRoleRates().catch(() => null)]);
+  const tagsOf = (key) => Object.values(ctx.champs).find((c) => c.key === key)?.tags || [];
+  const weights = known.map((x) => {
+    // Assigned position is ground truth — use it exactly.
+    if (x.position) return Object.fromEntries(ROLE_NAMES.map((r) => [r, r === x.position ? 1 : 0]));
+    // Personal stats (Riot API key collected data) are the most accurate per-player signal.
+    const played = queries.has && queries.champGames(x.key) >= 20;
+    if (played) return roleWeights(pos[x.key] || [], tagsOf(x.key), (r) => queries.roleShare(x.key, r));
+    // OP.GG roleRate: actual play-rate fraction per role across ranked games — best general-purpose signal.
+    const rates = opggRates?.[x.key];
+    if (rates) return rates;
+    // Last resort: Riot LCU position list (coarse — only lists possible roles, no frequency).
+    return roleWeights(pos[x.key] || [], tagsOf(x.key), null);
+  });
+  const roles = assignRoles(weights);
+  return known.map((x, i) => ({ key: x.key, ...roles[i] }));
+});
+lcu.on('champselect', (s) => {
+  send('lcu:champselect', s);
+  // Pre-warm OP.GG role-rate data so it's cached before the first enemyRoles call.
+  loadOpggRoleRates().catch(() => {});
+});
+
+ipcMain.handle('lcu:status', () => status());
+ipcMain.handle('lcu:session', safe(() => (lcu.phase === 'ChampSelect' ? lcu.get('/lol-champ-select/v1/session') : null)));
+ipcMain.handle('lcu:profile', safe(async () => {
+  const [ranked, mastery, matches] = await Promise.all([
+    lcu.rankedFor(null).catch(() => ({})),
+    lcu.mastery().catch(() => []),
+    lcu.matches(20).catch(() => []),
+  ]);
+  return { summoner: lcu.summoner, ranked, mastery, matches };
+}));
+ipcMain.handle('lcu:player', safe(async (_e, puuid) => {
+  const [summoner, ranked] = await Promise.all([lcu.summonerByPuuid(puuid).catch(() => null), lcu.rankedFor(puuid).catch(() => ({}))]);
+  const name = summoner ? summoner.gameName || summoner.displayName : '';
+  const tag = summoner?.tagLine || '';
+  const season = name && tag ? await playerProfile(name, tag).catch(() => null) : null;
+  return { name, tag, level: summoner?.summonerLevel, ranked, season };
+}));
+ipcMain.handle('lcu:runes', safe(async (_e, championId, position, oppKey) => {
+  const role = cleanRole(String(position || ''));
+  const [riot, ours] = await Promise.all([
+    lcu.recommendedRunes(Number(championId), String(position || '')).catch(() => []),
+    role ? opggRunes(Number(championId), role, cleanId(oppKey)).catch(() => []) : [],
+  ]);
+  return [...ours, ...riot.map((p) => ({ ...p, source: 'Riot', kind: 'riot' }))];
+}));
+ipcMain.handle('lcu:importRunes', safe((_e, page, name) => lcu.importRunes(page, String(name || 'Runes'))));
+ipcMain.handle('lcu:setSpells', safe((_e, ids) => lcu.setSpells(ids)));
+ipcMain.handle('patch:diff', safe(() => patchDiff.get()));
+
+// ---- Updates ----
+// Installed copies check the Draftwise releases page on launch, every 2 hours and after each game,
+// download a new version in the background, and install it when the app closes, right away from
+// the "Restart to update" button, or by themselves once Draftwise has sat idle for a minute (no
+// champion select or game, window not in use), so copies that are never closed still update.
+let updateReady = null;
+function startUpdates() {
+  if (!autoUpdater || !app.isPackaged) return;
+  // Where to look, set here rather than read from resources/app-update.yml: an install that was
+  // cut off can leave that file empty, and then the app could never update itself again.
+  autoUpdater.setFeedURL({ provider: 'github', owner: 'susqended-afk', repo: 'draftwise', releaseType: 'release' });
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', (info) => {
+    updateReady = { version: info.version };
+    updateStatus = { state: 'ready', version: info.version };
+    send('update:ready', updateReady);
+    send('update:status', updateStatus);
+  });
+  autoUpdater.on('checking-for-update', () => setUpdateStatus({ state: 'checking' }));
+  autoUpdater.on('update-not-available', () => setUpdateStatus({ state: 'current', checkedAt: Date.now() }));
+  autoUpdater.on('update-available', (info) => setUpdateStatus({ state: 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('download-progress', (p) => setUpdateStatus({ ...updateStatus, state: 'downloading', percent: Math.round(p.percent || 0) }));
+  autoUpdater.on('error', (err) => setUpdateStatus({ state: 'error', checkedAt: Date.now(), detail: String((err && err.message) || err || '').split('\n')[0].slice(0, 200) }));
+  setTimeout(checkForUpdates, 5000);
+  setInterval(checkForUpdates, 2 * 60 * 60 * 1000);
+  setInterval(installWhenIdle, 5000);
+}
+// Phases where restarting Draftwise for a few seconds can't get in your way.
+const IDLE_PHASES = new Set(['None', 'Lobby', 'EndOfGame', 'PreEndOfGame', 'WaitingForStats', 'TerminatedInError']);
+let idleSince = 0;
+function installWhenIdle() {
+  if (!updateReady || !autoUpdater || !config.autoUpdate) return; // off: installs when you close DraftWise
+  const busy = live.active || !!previewTimer || moveMode || (lcu.connected && !IDLE_PHASES.has(lcu.phase));
+  if (busy) {
+    idleSince = 0;
+    return;
+  }
+  if (!idleSince) idleSince = Date.now();
+  if (Date.now() - idleSince >= 5000) autoUpdater.quitAndInstall(true, true); // silent, then reopens
+}
+let updateStatus = { state: 'idle' };
+function setUpdateStatus(s) {
+  if (updateReady) return; // a downloaded update stays "ready"
+  updateStatus = s;
+  send('update:status', updateStatus);
+}
+function checkForUpdates() {
+  if (!autoUpdater || !app.isPackaged || updateReady) return;
+  autoUpdater.checkForUpdates().catch(() => {});
+}
+ipcMain.handle('update:check', () => {
+  if (!app.isPackaged) return { state: 'dev' };
+  // Report "checking" now: the previous result would otherwise show until the new check answers.
+  if (!updateReady) setUpdateStatus({ state: 'checking' });
+  checkForUpdates();
+  return updateStatus;
+});
+ipcMain.handle('update:state', () => ({ version: app.getVersion(), ready: updateReady, status: updateStatus }));
+ipcMain.handle('update:install', () => {
+  if (!updateReady || !autoUpdater) return false;
+  setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  return true;
+});
+
+ipcMain.handle('shell:external', (_e, url) => {
+  if (/^https:\/\//i.test(url)) shell.openExternal(url);
+});
+
+// ---- AI Coach IPC ----
+aiCoach.on('callout', (c) => send('ai:callout', c));
+aiCoach.on('status', (s) => send('ai:status', s));
+
+ipcMain.handle('ai:status', () => aiCoach.status());
+ipcMain.handle('ai:configure', (_e, opts) => {
+  aiCoach.configure(opts);
+  // Persist to config
+  if (opts.apiKey !== undefined) config.aiCoachKey = opts.apiKey;
+  if (opts.enabled !== undefined) config.aiCoachEnabled = opts.enabled;
+  if (opts.ttsEnabled !== undefined) config.aiCoachTts = opts.ttsEnabled;
+  if (opts.ttsVoice !== undefined) config.aiCoachVoice = opts.ttsVoice;
+  if (opts.ttsSpeed !== undefined) config.aiCoachSpeed = opts.ttsSpeed;
+  if (opts.captureInterval !== undefined) config.aiCoachInterval = opts.captureInterval;
+  saveConfig();
+});
+ipcMain.handle('ai:voices', () => getAvailableVoices());
+
+app.whenReady().then(() => {
+  loadConfig();
+  dd = createDataDragon(path.join(app.getPath('userData'), 'ddragon'));
+  patchDiff = createPatchDiff(path.join(app.getPath('userData'), 'ddragon'));
+  collector = new StatsCollector(path.join(app.getPath('userData'), 'stats'));
+  personal = createPersonal(path.join(app.getPath('userData'), 'history'));
+  session = createSession(path.join(app.getPath('userData'), 'history'));
+  opgg = new OPGG(path.join(app.getPath('userData'), 'opgg'), (id) => advisorCtx?.champs?.[id]?.name || id);
+  collector.on('progress', (s) => {
+    send('stats:progress', s);
+    if (s.done || s.error || s.matches % 20 === 0) {
+      queries = createQueries(collector.data);
+      if (advisorCtx) advisorCtx.stats = queries;
+    }
+  });
+  refreshQueries();
+  // Initialize AI coach from saved config
+  aiCoach.configure({
+    apiKey: config.aiCoachKey,
+    enabled: config.aiCoachEnabled,
+    ttsEnabled: config.aiCoachTts,
+    ttsVoice: config.aiCoachVoice,
+    ttsSpeed: config.aiCoachSpeed,
+    captureInterval: config.aiCoachInterval,
+  });
+
+  createWindow();
+  lcu.start();
+  live.start();
+  globalShortcut.register(OVERLAY_HOTKEY, () => {
+    overlayMode = { compact: 'expanded', expanded: 'hidden', hidden: 'compact' }[overlayMode];
+    syncOverlay();
+  });
+  globalShortcut.register(MOVE_HOTKEY, () => setMoveMode(!moveMode));
+  startUpdates();
+  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+});
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
+
+app.on('window-all-closed', () => {
+  lcu.stop();
+  live.stop();
+  stopPreview();
+  if (collector) collector.stop();
+  for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.destroy();
+  if (process.platform !== 'darwin') app.quit();
+});

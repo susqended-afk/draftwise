@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://ddragon.leagueoflegends.com https://raw.communitydragon.org; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>DraftWise.lol</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="theme.css" />
+</head>
+<body class="on-live">
+  <div class="backdrop">
+    <div class="backdrop-fill" id="backdropFill"></div>
+    <img class="backdrop-hero" id="backdropHero" alt="" />
+    <canvas id="aurora"></canvas>
+    <div class="backdrop-shade"></div>
+    <div class="grain"></div>
+  </div>
+
+  <div class="splash" id="splash">
+    <svg class="mark" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="dwm0G" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#43e8d4"/><stop offset="1" stop-color="#6d8cff"/></linearGradient><linearGradient id="dwm0B" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17243b"/><stop offset="1" stop-color="#0a101c"/></linearGradient><radialGradient id="dwm0L" cx=".3" cy=".2" r=".9"><stop offset="0" stop-color="#43e8d4" stop-opacity=".22"/><stop offset=".7" stop-color="#43e8d4" stop-opacity="0"/></radialGradient></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#dwm0B)"/><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#dwm0L)"/><rect x="2.5" y="2.5" width="59" height="59" rx="14.5" fill="none" stroke="#ffffff" stroke-opacity=".12"/><path d="M18.5 13H30c12 0 19 8.4 19 19s-7 19-19 19H18.5a3.5 3.5 0 0 1-3.5-3.5v-31A3.5 3.5 0 0 1 18.5 13z" fill="url(#dwm0G)"/><path d="M24.5 35.5l6.5-8 6.5 8" fill="none" stroke="#0b1322" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="splash-name">DraftWise<span class="tld">.lol</span></div>
+    <div class="splash-bar"><span></span></div>
+  </div>
+
+  <header class="titlebar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="dwm1G" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#43e8d4"/><stop offset="1" stop-color="#6d8cff"/></linearGradient><linearGradient id="dwm1B" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17243b"/><stop offset="1" stop-color="#0a101c"/></linearGradient><radialGradient id="dwm1L" cx=".3" cy=".2" r=".9"><stop offset="0" stop-color="#43e8d4" stop-opacity=".22"/><stop offset=".7" stop-color="#43e8d4" stop-opacity="0"/></radialGradient></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#dwm1B)"/><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#dwm1L)"/><rect x="2.5" y="2.5" width="59" height="59" rx="14.5" fill="none" stroke="#ffffff" stroke-opacity=".12"/><path d="M18.5 13H30c12 0 19 8.4 19 19s-7 19-19 19H18.5a3.5 3.5 0 0 1-3.5-3.5v-31A3.5 3.5 0 0 1 18.5 13z" fill="url(#dwm1G)"/><path d="M24.5 35.5l6.5-8 6.5 8" fill="none" stroke="#0b1322" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="wordmark">DraftWise<span class="tld">.lol</span></span>
+    </div>
+    <div class="titlebar-right">
+      <button class="pill update-pill hidden" id="updateBtn" title="A new version of DraftWise is ready">Update ready · Restart</button>
+      <div class="pill" id="clientPill"><span class="dot"></span><span>League not running</span></div>
+      <button class="win-btn" id="winMin" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button class="win-btn" id="winMax" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+      <button class="win-btn win-close" id="winClose" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="rail">
+      <div class="rail-indicator" id="railIndicator"></div>
+      <button class="rail-item active" data-view="live"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6L20 9.5l-4 4 1 5.8L12 16.6 7 19.3l1-5.8-4-4 5.4-.9z"/></svg><span>Live</span></button>
+      <button class="rail-item" data-view="champs"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/></svg><span>Champions</span></button>
+      <button class="rail-item" data-view="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Profile</span></button>
+      <button class="rail-item" data-view="tiers"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h6"/><circle cx="19" cy="17" r="2.5"/></svg><span>Tier list</span></button>
+      <button class="rail-item" data-view="patch"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg><span>Updates</span></button>
+      <button class="rail-item" data-view="lolpatch"><svg viewBox="0 0 24 24"><path d="M7 17l5-5 3 3 5-6"/><path d="M15 9h5v5"/><path d="M4 4v16h16"/></svg><span>Patch</span></button>
+      <div class="rail-spacer"></div>
+      <button class="rail-item" data-view="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></button>
+    </nav>
+
+    <main class="main">
+      <!-- ============ LIVE ============ -->
+      <section class="view active" id="view-live">
+        <!-- League not running -->
+        <div class="live-hero" id="liveIdle">
+          <span class="chip"><span class="dot"></span>Not connected</span>
+          <h1>Open League to get started</h1>
+          <p>DraftWise connects to the League client on this PC. In champion select it shows your champion, Riot's recommended runes for your role, and your team, and imports runes with one click.</p>
+          <div class="actions">
+            <button class="btn btn-accent btn-lg" id="previewBtn"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>Preview champion select</button>
+            <button class="btn btn-lg" data-preview-game><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Preview in-game</button>
+          </div>
+          <div class="steps">
+            <div class="step"><i>1</i><b>Open League</b><span>DraftWise connects automatically.</span></div>
+            <div class="step"><i>2</i><b>Queue up</b><span>It follows you into champion select.</span></div>
+            <div class="step"><i>3</i><b>Lock in</b><span>Runes are imported for you.</span></div>
+          </div>
+        </div>
+
+        <!-- Connected, not in champion select -->
+        <div class="live-hero lobby hidden" id="liveLobby">
+          <div class="lobby-grid">
+            <div class="lobby-main">
+              <div class="me-card" id="meCard"></div>
+              <div class="pills" id="lobbyTags"></div>
+              <h1 id="lobbyTitle">Ready when you are</h1>
+              <p id="lobbyText">Queue up and DraftWise will follow you into champion select.</p>
+              <div class="coach-row"><div class="focus-box hidden" id="lobbyFocus"></div><div class="climb-card glass hidden" id="lobbyClimb"></div></div>
+              <div class="queue-timer hidden" id="queueTimer">
+                <div class="radar"><i></i><i></i><i></i><span></span></div>
+                <div><b id="qtElapsed">0:00</b><small id="qtEstimate">Searching</small></div>
+              </div>
+              <div class="actions">
+                <button class="btn" id="previewBtn2"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>Preview champion select</button>
+                <button class="btn" data-preview-game><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Preview in-game</button>
+                <button class="btn" data-goto="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Profile</button>
+              </div>
+            </div>
+            <div class="lobby-side">
+              <div class="session-card glass hidden" id="sessionCard"></div>
+              <div class="card glass hidden" id="readyPicks"></div>
+              <div class="card glass hidden" id="patchCard"></div>
+            </div>
+          </div>
+          <div class="card glass hidden review-card" id="reviewCard"></div>
+          <div class="game-row"><div class="scout-box glass hidden" id="scoutLobby"></div><div class="card glass hidden plan-card" id="lobbyPlan"></div></div>
+        </div>
+
+        <!-- Champion select -->
+        <div class="hidden" id="liveSelect">
+          <div class="cs-left">
+            <div class="cs-head">
+              <div class="cs-name"><div class="cs-title" id="csTitle">Pick a champion</div><div class="cs-sub" id="csSub"></div></div>
+              <div class="cs-chips" id="csChips"></div>
+            </div>
+            <div class="cs-board">
+              <div class="cs-col">
+                <div class="card glass" id="laneCard"></div>
+                <div class="runes-panel glass" id="runesPanel">
+              <div class="runes-head">
+                <div><h3 id="runesTitle">Recommended runes</h3><small id="runesSource">Riot's recommended page for your champion and role</small></div>
+                <div class="import-row">
+                  <label title="Import automatically when you lock in"><input type="checkbox" class="toggle" id="autoImport" /> Auto</label>
+                  <button class="btn btn-accent" id="importBtn"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Import runes</button>
+                </div>
+              </div>
+              <div class="rune-tabs" id="runeTabs"></div>
+              <div id="runePage"></div>
+              <div class="runes-why" id="runesWhy"></div>
+              <div class="rune-tweak hidden" id="runeTweak"></div>
+            </div>
+              </div>
+              <div class="cs-col">
+                <div class="card glass hidden" id="buildCard"></div>
+              </div>
+              <div class="cs-col">
+                <div class="card glass hidden" id="carryCard"></div>
+                <div class="card glass hidden" id="draftCard"></div>
+                <div class="card glass hidden" id="metaCard"></div>
+                <div class="card glass hidden" id="picksCard"></div>
+                <div class="card glass hidden" id="teamCard"></div>
+                <div class="card glass hidden" id="skillCard"></div>
+                <div class="card glass hidden" id="bansCard"></div>
+                <div class="card glass hidden" id="duoCard"></div>
+                <div class="card glass hidden" id="enemyScanCard"></div>
+              </div>
+            </div>
+          </div>
+          <div class="showcase" id="csShowcase"></div>
+          <div class="teams">
+            <div class="team ally" id="allyTeam"></div>
+            <div class="vs">VS</div>
+            <div class="team enemy" id="enemyTeam"></div>
+          </div>
+          <div class="bans" id="bans"></div>
+        </div>
+
+        <!-- In game -->
+        <div class="hidden dash" id="liveGame">
+          <div class="dash-head">
+            <div class="cs-name"><div class="cs-title" id="gTitle"></div><div class="cs-sub" id="gSub"></div></div>
+            <div class="cs-chips" id="gChips"></div>
+          </div>
+          <div class="obj-row" id="gObjectives"></div>
+          <div class="dash-main">
+            <div class="dash-col">
+              <div class="build-panel glass">
+                <div class="bp-head"><h3>Build next</h3><div class="gold-chip" id="gGold"></div></div>
+                <div class="build-line"><div class="final-row" id="gFinal"></div><div class="g-build" id="gBuild"></div></div>
+                <div class="buy-now hidden" id="gBuy"></div>
+                <div class="build-rows" id="gPicks"></div>
+                <div class="skills-box" id="gSkills"></div>
+              </div>
+            </div>
+            <div class="dash-col">
+              <div class="card glass hidden" id="gWin"></div>
+              <div class="hidden" id="gSwap"></div>
+              <div class="card glass">
+                <div class="card-head"><h4>Enemy team</h4></div>
+                <div class="threat">
+                  <div class="split"><div class="ad" id="gAd"></div><div class="ap" id="gAp"></div></div>
+                  <div class="legend"><span class="ad" id="gAdText"></span><span class="ap" id="gApText"></span></div>
+                </div>
+                <div class="threat-chips" id="gThreats"></div>
+              </div>
+              <div class="card glass hidden" id="gScoutSum"></div>
+            </div>
+          </div>
+          <div class="scoreboard" id="gScore"></div>
+          <div class="showcase hidden" id="gShowcase"></div>
+          <div class="scout-box glass hidden" id="gScout"></div>
+        </div>
+      </section>
+
+      <!-- ============ CHAMPIONS ============ -->
+      <section class="view" id="view-champs">
+        <header class="page-head">
+          <div>
+            <div class="eyebrow">Database</div>
+            <h2>Champions</h2>
+            <p class="sub" id="champCount">Loading…</p>
+          </div>
+          <div class="head-actions">
+            <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="champSearch" placeholder="Search champions" /></div>
+            <div class="seg" id="tagFilter">
+              <button class="seg-btn active" data-tag="">All</button>
+              <button class="seg-btn" data-tag="Assassin">Assassin</button>
+              <button class="seg-btn" data-tag="Fighter">Fighter</button>
+              <button class="seg-btn" data-tag="Mage">Mage</button>
+              <button class="seg-btn" data-tag="Marksman">Marksman</button>
+              <button class="seg-btn" data-tag="Support">Support</button>
+              <button class="seg-btn" data-tag="Tank">Tank</button>
+              <button class="seg-btn" id="favFilterBtn" data-tag="★fav">★ Saved</button>
+            </div>
+          </div>
+        </header>
+        <div class="champ-grid" id="champGrid"></div>
+      </section>
+
+      <!-- ============ CHAMPION DETAIL ============ -->
+      <section class="view" id="view-champ">
+        <div class="detail" id="champDetail"></div>
+      </section>
+
+      <!-- ============ PROFILE ============ -->
+      <section class="view" id="view-profile">
+        <div id="profileBody"></div>
+      </section>
+
+      <!-- ============ TIER LIST ============ -->
+      <section class="view" id="view-tiers">
+        <div id="tierBody"></div>
+      </section>
+
+      <!-- ============ PATCH NOTES ============ -->
+      <section class="view" id="view-patch">
+        <div id="patchBody"></div>
+      </section>
+
+      <!-- ============ LEAGUE PATCH CHANGES ============ -->
+      <section class="view" id="view-lolpatch">
+        <div id="lolPatchBody"></div>
+      </section>
+
+      <!-- ============ SETTINGS ============ -->
+      <section class="view" id="view-settings">
+        <header class="page-head">
+          <div>
+            <div class="eyebrow">Preferences</div>
+            <h2>Settings</h2>
+            <p class="sub">Changes save automatically.</p>
+          </div>
+        </header>
+        <div class="settings">
+          <div class="set-card glass">
+            <h3>Champion select</h3>
+            <label class="toggle-row"><span><b>Auto-accept matches</b><small>Accepts the ready check for you about 1.5 seconds after a match is found. If you decline in the client first, DraftWise leaves it alone.</small></span><input type="checkbox" class="toggle" data-setting="autoAccept" /></label>
+            <label class="toggle-row"><span><b>Import runes when I lock in</b><small>The page that wins your matchup, or Riot's recommended page.</small></span><input type="checkbox" class="toggle" data-setting="autoImportRunes" /></label>
+            <label class="toggle-row"><span><b>Set summoner spells with runes</b><small>When runes are imported, your spells switch to the build's (for example Flash + Ignite). A spell you already have stays on the same key.</small></span><input type="checkbox" class="toggle" data-setting="importSpells" /></label>
+            <label class="toggle-row"><span><b>Put the build in my shop</b><small>Adds the matchup build (start, core, boots, later options) as an item set in the in-game shop when you lock in. Only replaces the set DraftWise made.</small></span><input type="checkbox" class="toggle" data-setting="autoImportItems" /></label>
+            <label class="toggle-row"><span><b>Matchup rune tweaks</b><small>Adjust the imported page to the enemy team, e.g. the Tenacity shard against heavy crowd control.</small></span><input type="checkbox" class="toggle" data-setting="runeTweaks" /></label>
+            <label class="toggle-row"><span><b>Keep DraftWise on top</b><small>Stay above the League client while you pick.</small></span><input type="checkbox" class="toggle" data-setting="alwaysOnTop" /></label>
+          </div>
+          <div class="set-card glass">
+            <h3>Builds &amp; matchups</h3>
+            <p class="legal">DraftWise works out core builds, item options per slot, runes, skill orders, counter picks and lane matchups from this patch's ranked games, refreshed every few hours. Lane matchups use Emerald+ games; pick the rank range for overall builds.</p>
+            <label class="field">Overall builds from<select id="buildTier"></select></label>
+          </div>
+          <div class="set-card glass">
+            <h3>Win-rate data</h3>
+            <p class="legal">Optional: your own dataset from Riot's official API, for item win rates against each enemy champion. DraftWise downloads the ranked games itself. Get a free development key at developer.riotgames.com by signing in with your Riot account. It lasts 24 hours.</p>
+            <div class="grid2">
+              <label class="field">Region<select id="statsRegion"></select></label>
+              <label class="field">Learn from<select id="statsBracket"></select></label>
+              <label class="field">Games to collect<select id="statsTarget"><option value="500">500 (about 25 min)</option><option value="2000" selected>2,000 (about 1.5 hours)</option><option value="5000">5,000 (about 3.5 hours)</option></select></label>
+            </div>
+            <label class="field">Riot API key<div class="row"><input id="statsKey" type="password" placeholder="RGAPI-..." autocomplete="off" spellcheck="false" /><button type="button" class="btn" id="statsKeySave">Save</button></div></label>
+            <div class="row">
+              <button type="button" class="btn" id="statsGetKey"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>Get a key</button>
+              <span class="grow"></span>
+              <button type="button" class="btn btn-accent" id="statsCollect">Collect games</button>
+            </div>
+            <div class="progress"><span id="statsBar"></span></div>
+            <div class="sub" id="statsStatus"></div>
+          </div>
+
+          <div class="set-card glass">
+            <h3>In-game overlay</h3>
+            <label class="toggle-row"><span><b>Show the overlay in game</b><small>A small strip with your next items, tucked in a corner. It opens up with the reasons while you're dead or when the recommendation changes.</small></span><input type="checkbox" class="toggle" data-setting="overlay" /></label>
+            <label class="toggle-row"><span><b>Skill order widget</b><small>Your ability ranks, which one to level next and the next few level-ups, as its own small widget.</small></span><input type="checkbox" class="toggle" data-setting="skillOverlay" /></label>
+            <div class="toggle-row"><span><b>Place the overlays</b><small>Drag each widget wherever suits your screen. In game, Ctrl + Shift + M does the same. Ctrl + Shift + D switches between compact, expanded and hidden.</small></span><div class="row" style="gap:6px"><button type="button" class="btn btn-accent" id="moveOverlays">Move overlays</button><button type="button" class="btn" id="resetOverlays">Reset</button></div></div>
+            <p class="legal">Set League's Window Mode to Borderless (Settings > Video) so the overlay can show above the game.</p>
+            <button class="btn" data-preview-game style="align-self:flex-start"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Preview overlay</button>
+          </div>
+
+          <div class="set-card glass">
+            <h3>AI Coach</h3>
+            <label class="toggle-row"><span><b>Enable AI Coach</b><small>Watches your screen and game data with Claude AI, then speaks callouts through your headset — gank warnings, jungle tracking, map awareness, objective timing.</small></span><input type="checkbox" class="toggle" id="aiCoachEnabled" /></label>
+            <label class="toggle-row"><span><b>Voice callouts</b><small>Speak coaching advice out loud. Turn off to get callouts on screen only.</small></span><input type="checkbox" class="toggle" id="aiCoachTts" /></label>
+            <div class="toggle-row">
+              <span><b>Voice</b><small>Pick a Windows voice for the callouts.</small></span>
+              <select id="aiCoachVoice" class="select" style="width:180px"></select>
+            </div>
+            <div class="toggle-row">
+              <span><b>Speech speed</b><small>How fast the voice speaks.</small></span>
+              <div class="row" style="gap:8px;align-items:center"><input type="range" id="aiCoachSpeed" min="0.5" max="2.0" step="0.05" style="width:120px" /><span id="aiCoachSpeedLabel" class="legal" style="min-width:32px">1.15x</span></div>
+            </div>
+            <div class="toggle-row">
+              <span><b>Analysis interval</b><small>How often the AI screenshots your game (lower = faster callouts, higher API cost).</small></span>
+              <div class="row" style="gap:8px;align-items:center"><input type="range" id="aiCoachInterval" min="2000" max="10000" step="1000" style="width:120px" /><span id="aiCoachIntervalLabel" class="legal" style="min-width:24px">4s</span></div>
+            </div>
+            <div class="toggle-row">
+              <span><b>Anthropic API key</b><small>Required for AI analysis. Get one at console.anthropic.com</small></span>
+              <input type="password" id="aiCoachKey" class="input" placeholder="sk-ant-..." style="width:220px" />
+            </div>
+            <button type="button" class="btn btn-accent" id="aiCoachSave">Save AI settings</button>
+            <div id="aiCoachStatus" class="legal" style="margin-top:4px"></div>
+          </div>
+
+          <div class="set-card glass">
+            <h3>Appearance</h3>
+            <div class="swatches" id="swatches"></div>
+            <label class="toggle-row"><span><b>Reduce motion</b><small>Turn off the animated background and transitions.</small></span><input type="checkbox" class="toggle" data-setting="reduceMotion" /></label>
+          </div>
+          <div class="set-card glass">
+            <h3>About</h3>
+            <div class="row"><p class="legal grow" id="versionLine" style="margin:0">DraftWise</p><button type="button" class="btn" id="checkUpdates">Check for updates</button></div>
+            <label class="toggle-row"><span><b>Install updates automatically</b><small>When a new version finishes downloading, DraftWise restarts into it on its own. It waits until you're out of champion select and out of game. Turn off to install when you close DraftWise instead.</small></span><input type="checkbox" class="toggle" data-setting="autoUpdate" /></label>
+            <p class="legal">DraftWise reads champion select from the League client on this PC and uses Riot's public game data and ranked match statistics. Your account details never leave your computer.</p>
+            <p class="legal credit">Ranked match statistics provided by OP.GG.</p>
+            <p class="legal">DraftWise isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="snack hidden" id="snack"></div>
+  <script src="morph.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

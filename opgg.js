@@ -1,0 +1,373 @@
+// Current-patch champion data from OP.GG's public data service (mcp-api.op.gg, the MCP server
+// OP.GG offers for apps and AI tools). No Riot key needed. From millions of ranked games:
+//  - laneMeta(role): every champion's win, pick and ban rate and tier in a lane,
+//  - analysis(champ, role, tier): the build players win with (core items, boots, later item
+//    options), runes, skill order, best and worst matchups,
+//  - guide(champ, opponent, role): the same for one lane matchup (what wins *against that
+//    champion*), plus the champion's results against every opponent in the lane, a lane tip, who
+//    has lane advantage, and the recommended play style.
+// Answers are cached on disk for a few hours, so each matchup is only fetched once.
+//
+// Plain Node (fetch), no Electron.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ENDPOINT = 'https://mcp-api.op.gg/mcp';
+const TTL = 6 * 60 * 60 * 1000;
+const ROLE = { top: 'top', jungle: 'jungle', middle: 'mid', bottom: 'adc', utility: 'support' };
+const TIERS = { all: 'All ranks', gold_plus: 'Gold+', platinum_plus: 'Platinum+', emerald_plus: 'Emerald+', diamond_plus: 'Diamond+', master_plus: 'Master+' };
+
+// ---- OP.GG's compact answer format ----
+// "class Name: a,b\n...\n\nName(1,"x",[Other(2)])": constructors whose arguments map to the
+// fields named in the class lines.
+function parseCompact(text) {
+  const classes = {};
+  const lines = text.split('\n');
+  let i = 0;
+  for (; i < lines.length && lines[i].startsWith('class '); i++) {
+    const m = lines[i].match(/^class (\w+): (.*)$/);
+    if (m) classes[m[1]] = m[2].split(',').map((s) => s.trim());
+  }
+  const src = lines.slice(i).join('\n').trim();
+  let p = 0;
+  const ws = () => { while (/\s/.test(src[p])) p++; };
+  function value() {
+    ws();
+    const c = src[p];
+    if (c === '"') {
+      let s = '';
+      p++;
+      while (src[p] !== '"') {
+        if (src[p] === '\\') { s += JSON.parse(`"${src[p]}${src[p + 1]}"`); p += 2; } else s += src[p++];
+      }
+      p++;
+      return s;
+    }
+    if (c === '[') {
+      p++;
+      const out = [];
+      ws();
+      if (src[p] === ']') { p++; return out; }
+      for (;;) {
+        out.push(value());
+        ws();
+        if (src[p] === ',') { p++; continue; }
+        if (src[p] === ']') { p++; return out; }
+        throw new Error('bad list');
+      }
+    }
+    const word = src.slice(p).match(/^[-\w.+]+/)[0];
+    p += word.length;
+    if (src[p] === '(') {
+      p++;
+      const args = [];
+      ws();
+      if (src[p] === ')') p++;
+      else {
+        for (;;) {
+          args.push(value());
+          ws();
+          if (src[p] === ',') { p++; continue; }
+          if (src[p] === ')') { p++; break; }
+          throw new Error('bad call');
+        }
+      }
+      const fields = classes[word];
+      if (!fields) return args;
+      return Object.fromEntries(fields.map((f, k) => [f, args[k]]));
+    }
+    if (word === 'true') return true;
+    if (word === 'false') return false;
+    if (word === 'null' || word === 'None') return null;
+    const n = Number(word);
+    return Number.isNaN(n) ? word : n;
+  }
+  return value();
+}
+
+function parseAnswer(text) {
+  const t = String(text || '').trim();
+  if (t.startsWith('{') || t.startsWith('[')) return JSON.parse(t);
+  return parseCompact(t);
+}
+
+// OP.GG names champions by display name in UPPER_SNAKE_CASE: Lee Sin -> LEE_SIN, Kai'Sa -> KAISA,
+// Nunu & Willump -> NUNU_WILLUMP, Dr. Mundo -> DR_MUNDO.
+const opName = (name) => String(name).replace(/[.'\u2019]/g, '').replace(/&/g, ' ').trim().split(/\s+/).join('_').toUpperCase();
+
+class OPGG {
+  // nameOf: champion id ("LeeSin") -> display name ("Lee Sin").
+  constructor(dir, nameOf = (id) => id) {
+    this.dir = dir;
+    this.nameOf = nameOf;
+    this.session = null;
+    this.memory = new Map();
+    this.inflight = new Map();
+  }
+
+  async post(body) {
+    const res = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000),
+    });
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) this.session = sid;
+    const text = await res.text();
+    if (!res.ok) {
+      const err = new Error(`OP.GG returned ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    // Either plain JSON or a server-sent event stream with one JSON message.
+    const json = text.trim().startsWith('{') ? text : (text.match(/^data: (.*)$/m) || [])[1];
+    return json ? JSON.parse(json) : null;
+  }
+
+  async connect() {
+    this.session = null;
+    await this.post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'draftwise', version: '1' } } });
+    await this.post({ jsonrpc: '2.0', method: 'notifications/initialized' }).catch(() => {});
+  }
+
+  async callTool(name, args) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (!this.session) await this.connect();
+        const r = await this.post({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name, arguments: args } });
+        if (r?.error) throw new Error(r.error.message || 'OP.GG error');
+        const text = r?.result?.content?.[0]?.text;
+        if (r?.result?.isError) throw new Error(String(text || 'OP.GG error').slice(0, 200));
+        return parseAnswer(text);
+      } catch (err) {
+        this.session = null; // sessions expire; reconnect once
+        if (attempt) throw err;
+      }
+    }
+    return null;
+  }
+
+  // Cached call: memory, then disk (if fresh), then OP.GG. Concurrent identical calls share one request.
+  async cached(name, args) {
+    const key = crypto.createHash('sha1').update(name + JSON.stringify(args)).digest('hex').slice(0, 20);
+    const mem = this.memory.get(key);
+    if (mem && Date.now() - mem.at < TTL) return mem.value;
+    const file = path.join(this.dir, `${key}.json`);
+    try {
+      const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Date.now() - disk.at < TTL) {
+        this.memory.set(key, disk);
+        return disk.value;
+      }
+    } catch {}
+    if (this.inflight.has(key)) return this.inflight.get(key);
+    const p = this.callTool(name, args).then((value) => {
+      const entry = { at: Date.now(), value };
+      this.memory.set(key, entry);
+      fs.mkdirSync(this.dir, { recursive: true });
+      fs.writeFile(file, JSON.stringify(entry), () => {});
+      return value;
+    }).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, p);
+    return p;
+  }
+
+  // Every champion in a lane: { name -> { winRate, pickRate, banRate, tier (1 best..5), play } }.
+  async laneMeta(role) {
+    const pos = ROLE[role];
+    if (!pos) return {};
+    const r = await this.cached('lol_list_lane_meta_champions', { lang: 'en_US', position: pos, desired_output_fields: [`data.positions.${pos}[].{ban_rate,champion,is_rip,kda,pick_rate,play,rank,role_rate,tier,win_rate}`] });
+    const rows = r?.data?.positions?.[pos] || [];
+    return Object.fromEntries(rows.map((x) => [x.champion, { winRate: x.win_rate, pickRate: x.pick_rate, banRate: x.ban_rate, tier: x.tier, rank: x.rank, play: x.play, roleRate: x.role_rate, rip: x.is_rip }]));
+  }
+
+  // The winning build for a champion in a role, at a rank range.
+  async analysis(champId, role, tier = 'emerald_plus') {
+    const pos = ROLE[role];
+    if (!pos) return null;
+    const fields = [
+      'data.summary.average_stats.{ban_rate,kda,pick_rate,play,rank,tier,win_rate}',
+      'data.core_items.{ids[],ids_names[],pick_rate,play,win}',
+      'data.boots.{ids[],ids_names[],pick_rate,play,win}',
+      'data.starter_items.{ids[],ids_names[],pick_rate,play,win}',
+      'data.fourth_items[].{ids[],ids_names[],pick_rate,play,win}',
+      'data.fifth_items[].{ids[],ids_names[],pick_rate,play,win}',
+      'data.sixth_items[].{ids[],ids_names[],pick_rate,play,win}',
+      'data.skills.{order[],pick_rate,play,win}',
+      'data.skill_masteries.{ids[],pick_rate,play,win}',
+      'data.runes.{id,pick_rate,play,primary_page_id,primary_page_name,primary_rune_ids[],primary_rune_names[],secondary_page_id,secondary_page_name,secondary_rune_ids[],secondary_rune_names[],stat_mod_ids[],stat_mod_names[],win}',
+      'data.strong_counters[].{champion_id,champion_name,counter_win_rate,my_win_rate,play,win,win_rate}',
+      'data.weak_counters[].{champion_id,champion_name,counter_win_rate,my_win_rate,play,win,win_rate}',
+    ];
+    const args = { game_mode: 'ranked', champion: opName(this.nameOf(champId)), position: pos, desired_output_fields: fields };
+    if (tier && tier !== 'all') args.tier = tier;
+    const r = await this.cached('lol_get_champion_analysis', args);
+    return r?.data || null;
+  }
+
+  // A champion's numbers in one lane at a rank range: { play, winRate, pickRate, banRate, tier, rank, roleRate }.
+  async positionStats(champId, role, tier) {
+    const pos = ROLE[role];
+    if (!pos) return null;
+    const args = { game_mode: 'ranked', champion: opName(this.nameOf(champId)), position: pos, desired_output_fields: ['data.summary.positions[].name', 'data.summary.positions[].stats.{ban_rate,kda,pick_rate,play,role_rate,win_rate}', 'data.summary.positions[].stats.tier_data.{rank,tier}'] };
+    if (tier && tier !== 'all') args.tier = tier;
+    const r = await this.cached('lol_get_champion_analysis', args);
+    const p = (r?.data?.summary?.positions || [])[0];
+    if (!p || !p.stats) return null;
+    return { play: p.stats.play, winRate: p.stats.win_rate, pickRate: p.stats.pick_rate, banRate: p.stats.ban_rate, roleRate: p.stats.role_rate, tier: p.stats.tier_data?.tier ?? 5, rank: p.stats.tier_data?.rank ?? null };
+  }
+
+  // A player's ranked season from their public OP.GG profile: { solo: { wins, losses, tier, division, lp },
+  // flex: {...}, champs: { championKey: { games, wins } } }.
+  async profile(gameName, tagLine, region) {
+    if (!gameName || !tagLine || !region) return null;
+    const r = await this.cached('lol_get_summoner_profile', { game_name: gameName, tag_line: tagLine, region: String(region).toUpperCase(), lang: 'en_US', desired_output_fields: ['data.summoner.league_stats[].{game_type,lose,win}', 'data.summoner.league_stats[].tier_info.{division,lp,tier}', 'data.summoner.ranked_most_champions.my_champion_stats[].{champion_name,id,lose,play,win}', 'data.summoner.most_champions.champion_stats[].{champion_name,id,lose,play,win}'] });
+    const s = r?.data?.summoner;
+    if (!s) return null;
+    const league = (type) => {
+      const x = (s.league_stats || []).find((l) => l.game_type === type);
+      return x && x.win != null ? { wins: x.win, losses: x.lose || 0, tier: x.tier_info?.tier || null, division: x.tier_info?.division || null, lp: x.tier_info?.lp ?? null } : null;
+    };
+    const champs = {};
+    for (const c of [...(s.most_champions?.champion_stats || []), ...(s.ranked_most_champions?.my_champion_stats || [])]) {
+      if (!champs[c.id] || c.play > champs[c.id].games) champs[c.id] = { games: c.play || 0, wins: c.win || 0 };
+    }
+    return { solo: league('SOLORANKED'), flex: league('FLEXRANKED'), champs };
+  }
+
+  // Teammates that win most with champId: { championId, games, winRate, tier }.
+  async synergy(champId, role, allyRole) {
+    const pos = ROLE[role];
+    const ally = ROLE[allyRole];
+    if (!pos || !ally) return [];
+    const r = await this.cached('lol_get_champion_synergies', { champion: opName(this.nameOf(champId)), my_position: pos, synergy_position: ally, lang: 'en_US', desired_output_fields: ['data.synergies[].{champion_id,champion_name,play,position,score,score_rank,synergy_champion_id,synergy_champion_name,synergy_position,win,win_rate}', 'data.synergies[].synergy_tier_data.{rank,rank_prev,rank_prev_patch,tier}'] });
+    return (r?.data?.synergies || []).map((s) => ({ championId: s.synergy_champion_id, games: s.play, winRate: s.play ? s.win / s.play : s.win_rate, tier: s.synergy_tier_data?.tier ?? null }));
+  }
+
+  // One lane matchup: what wins for champId against oppId, and champId's results against everyone.
+  async guide(champId, oppId, role) {
+    const pos = ROLE[role];
+    if (!pos || !champId || !oppId) return null;
+    const r = await this.cached('lol_get_lane_matchup_guide', { lang: 'en_US', position: pos, my_champion: opName(this.nameOf(champId)), opponent_champion: opName(this.nameOf(oppId)) });
+    return r?.data ? r : null;
+  }
+}
+
+module.exports = { OPGG, parseCompact, opName, ROLE, TIERS };
+
+// ---- Builds in the shape the in-game advisor uses ----
+// { source, vs, games, winRate, core: [ids], coreGames, coreWin, boots: [{ id, pick, win }],
+//   slots: { 1..6: [{ id, pick, win }] }, skills: { order, games, winRate }, runes }
+const option = (x) => ({ id: x.ids[0], pick: x.pick_rate || 0, win: x.play ? x.win / x.play : 0, games: x.play || 0 });
+
+// The core build that wins most, not just the most popular one. Each common variant's win rate is
+// pulled toward the most popular build's by 800 games' worth, so a build only wins out on clear
+// evidence, not a lucky few hundred games.
+function bestCore(variants) {
+  const list = (variants || []).filter((v) => v.ids?.length >= 2 && v.play >= 150 && (v.pick_rate || 0) >= 0.03);
+  if (!list.length) return (variants || [])[0] || null;
+  const top = list.reduce((a, b) => (b.play > a.play ? b : a));
+  const base = top.win / top.play;
+  const score = (v) => (v.win + 800 * base) / (v.play + 800);
+  return list.reduce((a, b) => (score(b) > score(a) ? b : a));
+}
+
+// Jungle pets (the jungle starting item decides which pet you raise). 1105-1107 are the same pets
+// under second ids.
+const PETS = { 1101: 'Scorchclaw Pup', 1102: 'Gustwalker Hatchling', 1103: 'Mosstomper Seedling', 1105: 'Mosstomper Seedling', 1106: 'Gustwalker Hatchling', 1107: 'Scorchclaw Pup' };
+const PET_ID = { 'Scorchclaw Pup': 1101, 'Gustwalker Hatchling': 1102, 'Mosstomper Seedling': 1103 };
+
+// The starting items that win most. Junglers: the pet most players raise, unless another pet is
+// common too (25%+ of games, 200+ games) and wins more after pulling it toward the average by 1,000
+// games; then the most played start with that pet.
+// Laners: the start with the best win rate, pulled toward the most popular start's by 800 games.
+function bestStart(variants) {
+  const all = (variants || []).filter((v) => v.ids?.length);
+  if (!all.length) return { starter: null, pet: null, pets: [] };
+  const by = new Map();
+  for (const v of all) {
+    const petId = (v.ids || []).find((id) => PETS[id]);
+    if (!petId) continue;
+    const name = PETS[petId];
+    const s = by.get(name) || { id: PET_ID[name], name, games: 0, wins: 0 };
+    s.games += v.play;
+    s.wins += v.win;
+    by.set(name, s);
+  }
+  if (by.size) {
+    const total = [...by.values()].reduce((n, s) => n + s.games, 0);
+    const avg = [...by.values()].reduce((n, s) => n + s.wins, 0) / (total || 1);
+    const pets = [...by.values()].map((s) => ({ ...s, pick: total ? s.games / total : 0, winRate: s.games ? s.wins / s.games : 0, score: (s.wins + 1000 * avg) / (s.games + 1000) })).sort((a, b) => b.games - a.games);
+    const pet = pets.filter((p) => p === pets[0] || (p.pick >= 0.25 && p.games >= 200)).reduce((a, b) => (b.score > a.score ? b : a));
+    const starter = all.filter((v) => v.ids.some((id) => PETS[id] === pet.name)).reduce((a, b) => (b.play > a.play ? b : a));
+    return { starter, pet: pet.id, pets };
+  }
+  const list = all.filter((v) => v.play >= 300);
+  if (!list.length) return { starter: all.reduce((a, b) => (b.play > a.play ? b : a)), pet: null, pets: [] };
+  const top = list.reduce((a, b) => (b.play > a.play ? b : a));
+  const base = top.win / top.play;
+  const score = (v) => (v.win + 800 * base) / (v.play + 800);
+  return { starter: list.reduce((a, b) => (score(b) > score(a) ? b : a)), pet: null, pets: [] };
+}
+
+function buildFromGuide(g, tierLabel = 'Emerald+') {
+  const d = g?.data;
+  if (!d) return null;
+  const core = bestCore(d.core_items);
+  const popular = (d.core_items || [])[0];
+  const slots = {};
+  for (const s of d.single_items || []) slots[s.depth] = (s.items || []).filter((x) => x.ids?.length === 1).map(option);
+  const opp = d.counters?.find((c) => String(c.champion_name).toLowerCase() === String(g.opponent_champion).toLowerCase());
+  return {
+    source: tierLabel, // shown as e.g. "Emerald+ players"
+    vs: g.opponent_champion,
+    games: opp ? opp.play : 0,
+    winRate: opp && opp.play ? opp.win / opp.play : null,
+    core: core ? core.ids : [],
+    coreGames: core ? core.play : 0,
+    coreWin: core && core.play ? core.win / core.play : null,
+    boots: (d.boots || []).map(option),
+    slots,
+    skills: d.skills?.[0] ? { order: d.skills[0].order.join(''), games: d.skills[0].play, winRate: d.skills[0].win / d.skills[0].play } : null,
+    runes: d.runes?.[0] || null,
+    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(d.starter_items)),
+    spells: d.summoner_spells?.[0] || null,
+    gameLengths: d.game_lengths || [],
+    popularCore: popular && core && popular.ids.join() !== core.ids.join() ? popular.ids : null,
+    tip: d.opponent_champion_tip || '',
+    laneAdvantage: d.lane_advantage_champion || '',
+    playStyle: d.recommended_play_style || '',
+  };
+}
+
+function buildFromAnalysis(a, tierLabel = 'Emerald+') {
+  if (!a) return null;
+  const core = a.core_items;
+  const slots = {};
+  (core?.ids || []).forEach((id, i) => (slots[i + 1] = [{ id, pick: core.pick_rate || 0, win: core.play ? core.win / core.play : 0, games: core.play || 0 }]));
+  ['fourth_items', 'fifth_items', 'sixth_items'].forEach((k, i) => (slots[i + 4] = (a[k] || []).map(option)));
+  const avg = a.summary?.average_stats;
+  return {
+    source: tierLabel, // shown as e.g. "Emerald+ players"
+    vs: null,
+    games: avg?.play || 0,
+    winRate: avg?.win_rate ?? null,
+    core: core?.ids || [],
+    coreGames: core?.play || 0,
+    coreWin: core?.play ? core.win / core.play : null,
+    boots: a.boots ? [option(a.boots)] : [],
+    slots,
+    skills: a.skills?.order ? { order: a.skills.order.join(''), games: a.skills.play, winRate: a.skills.win / a.skills.play } : null,
+    runes: a.runes || null,
+    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(a.starter_items ? [a.starter_items] : [])),
+  };
+}
+
+module.exports.buildFromGuide = buildFromGuide;
+module.exports.bestCore = bestCore;
+module.exports.bestStart = bestStart;
+module.exports.PETS = PETS;
+module.exports.buildFromAnalysis = buildFromAnalysis;
