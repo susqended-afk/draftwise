@@ -1566,6 +1566,7 @@ ipcMain.handle('ai:configure', (_e, opts) => {
   saveConfig();
 });
 ipcMain.handle('ai:voices', () => getAvailableVoices());
+ipcMain.handle('ai:test', () => aiCoach.test());
 
 app.whenReady().then(() => {
   loadConfig();

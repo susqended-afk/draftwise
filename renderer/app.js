@@ -3071,6 +3071,20 @@ async function initAICoach() {
     setTimeout(() => { statusEl.textContent = ''; }, 2000);
   });
 
+  // Test button
+  $('#aiCoachTest').addEventListener('click', async () => {
+    statusEl.textContent = 'Testing — capturing screen and asking Claude...';
+    statusEl.style.color = 'var(--accent)';
+    const result = await api.aiTest();
+    if (result.ok) {
+      statusEl.textContent = `✓ ${result.data.priority}: "${result.data.callout}"`;
+      statusEl.style.color = 'var(--accent)';
+    } else {
+      statusEl.textContent = `✗ ${result.error}`;
+      statusEl.style.color = '#ef4444';
+    }
+  });
+
   // Live callout display
   api.onAiCallout((c) => {
     if (!c || c.priority === 'none') return;

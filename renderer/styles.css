@@ -1433,3 +1433,22 @@ button.tl-row:hover { background: rgba(255,255,255,.05); }
 /* H2H big number polish */
 .h2h b { font: 800 30px/1 var(--font-display); letter-spacing: -1px; }
 .h2h small { font-size: 11px; color: var(--muted); }
+
+/* AI Coach controls */
+.input, .select {
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: 13px var(--font);
+  color: var(--text);
+  outline: none;
+  transition: border-color .2s;
+}
+.input:focus, .select:focus { border-color: var(--accent); }
+.input::placeholder { color: var(--dim); }
+.select { cursor: pointer; -webkit-appearance: none; appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23868994' stroke-width='1.5' fill='none'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
+
+input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; background: var(--line-2); border-radius: 2px; outline: none; cursor: pointer; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); box-shadow: 0 0 8px -2px var(--accent); cursor: pointer; }
+input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); box-shadow: 0 0 8px -2px var(--accent); cursor: pointer; }

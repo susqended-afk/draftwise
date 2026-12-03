@@ -90,6 +90,47 @@ class AICoach extends EventEmitter {
     this._latestGame = null;
   }
 
+  // Test without a live game — screenshots current screen, sends to Claude, speaks result
+  async test() {
+    if (!this._apiKey) return { ok: false, error: 'No API key set' };
+    try {
+      const screenshot = await this._capture();
+      if (!screenshot) return { ok: false, error: 'Screenshot failed — screenshot-desktop may not be installed' };
+
+      const fakeGame = {
+        activePlayer: { currentGold: 3200, level: 8, summonerName: 'TestPlayer' },
+        allPlayers: [
+          { championName: 'Jinx', team: 'ORDER', level: 8, isDead: false, scores: { kills: 3, deaths: 1, assists: 5, creepScore: 142 } },
+          { championName: 'Thresh', team: 'ORDER', level: 7, isDead: false, scores: { kills: 0, deaths: 2, assists: 8, creepScore: 22 } },
+          { championName: 'Ahri', team: 'ORDER', level: 9, isDead: false, scores: { kills: 5, deaths: 0, assists: 3, creepScore: 168 } },
+          { championName: 'Lee Sin', team: 'ORDER', level: 8, isDead: false, scores: { kills: 2, deaths: 3, assists: 6, creepScore: 98 } },
+          { championName: 'Darius', team: 'ORDER', level: 8, isDead: false, scores: { kills: 1, deaths: 2, assists: 2, creepScore: 135 } },
+          { championName: 'Zed', team: 'CHAOS', level: 9, isDead: false, scores: { kills: 4, deaths: 1, assists: 2, creepScore: 155 } },
+          { championName: 'Vi', team: 'CHAOS', level: 8, isDead: false, scores: { kills: 3, deaths: 2, assists: 4, creepScore: 105 } },
+          { championName: 'Caitlyn', team: 'CHAOS', level: 8, isDead: false, scores: { kills: 2, deaths: 1, assists: 3, creepScore: 150 } },
+          { championName: 'Lulu', team: 'CHAOS', level: 7, isDead: false, scores: { kills: 0, deaths: 3, assists: 7, creepScore: 18 } },
+          { championName: 'Garen', team: 'CHAOS', level: 8, isDead: true, scores: { kills: 1, deaths: 4, assists: 1, creepScore: 120 } },
+        ],
+        gameData: { gameTime: 960 },
+        events: [
+          { EventName: 'ChampionKill', EventTime: 920, KillerName: 'Ahri', VictimName: 'Garen' },
+          { EventName: 'DragonKill', EventTime: 890, KillerName: 'Lee Sin', DragonType: 'Infernal' },
+        ],
+      };
+
+      this.emit('status', { active: true, text: 'Testing AI Coach...' });
+      const result = await this._askClaude(fakeGame, screenshot);
+      if (!result) return { ok: false, error: 'No response from Claude — check your API key' };
+
+      this.speak(result.callout);
+      this.emit('callout', result);
+      this.emit('status', { active: false, text: 'Test complete' });
+      return { ok: true, data: result };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
   async _maybeAnalyze() {
     if (!this._enabled || !this._apiKey) return;
     const now = Date.now();

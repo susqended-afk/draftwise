@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('dw', {
   aiStatus: () => ipcRenderer.invoke('ai:status'),
   aiConfigure: (opts) => ipcRenderer.invoke('ai:configure', opts),
   aiVoices: () => ipcRenderer.invoke('ai:voices'),
+  aiTest: () => ipcRenderer.invoke('ai:test'),
   onAiCallout: (cb) => ipcRenderer.on('ai:callout', (_e, c) => cb(c)),
   onAiStatus: (cb) => ipcRenderer.on('ai:status', (_e, s) => cb(s)),
 });
