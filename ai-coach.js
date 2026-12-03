@@ -183,7 +183,7 @@ class AICoach extends EventEmitter {
       generationConfig: { maxOutputTokens: 200, temperature: 0.3 },
     });
 
-    const apiPath = `/v1beta/models/gemini-2.0-flash:generateContent?key=${this._apiKey}`;
+    const apiPath = `/v1beta/models/gemini-3.8-flash:generateContent?key=${this._apiKey}`;
 
     return new Promise((resolve) => {
       const req = https.request({
