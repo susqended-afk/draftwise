@@ -20,6 +20,7 @@ const { explainBuild } = require('./explain');
 const offmeta = require('./offmeta');
 const { roleCoach, climbPlan, focusFrom } = require('./climb');
 const { gamePlan } = require('./plan');
+const { createAlerts } = require('./alerts');
 const { champProfile, damageTypeOf } = require('./advisor');
 const { gameWindowRect } = require('./gamewindow');
 const { skillPlan, nextSkill } = require('./skills');
@@ -714,7 +715,8 @@ ipcMain.handle('meta:counters', async (_e, oppKey, role, withKey) => {
 // game length, and what each kit does (read from the ability texts). Nothing here is invented:
 // when a fact isn't known, its line is left out.
 const whyCache = new Map();
-ipcMain.handle('meta:counterWhy', async (_e, pickKey, oppKey, role, delta) => {
+ipcMain.handle('meta:counterWhy', (_e, pickKey, oppKey, role, delta) => counterWhy(pickKey, oppKey, role, delta));
+async function counterWhy(pickKey, oppKey, role, delta) {
   role = cleanRole(role);
   const ctx = await getAdvisorCtx();
   const pickId = idOfKey(ctx, cleanId(pickKey));
@@ -786,7 +788,7 @@ ipcMain.handle('meta:counterWhy', async (_e, pickKey, oppKey, role, delta) => {
     }
     const tip = String(d.opponent_champion_tip || '').trim();
     if (tip) how.unshift({ kind: 'tip', text: tip });
-    return { pick: pick.key, opp: opp.key, games, winRate, why: why.slice(0, 4), how: how.slice(0, 3), watch: watch.slice(0, 2), ready: !!g };
+    return { pick: pick.key, opp: opp.key, games, winRate, lane: adv === pick.name.toLowerCase() ? 'pick' : adv === opp.name.toLowerCase() ? 'opp' : null, playStyle: String(d.recommended_play_style || ''), why: why.slice(0, 4), how: how.slice(0, 3), watch: watch.slice(0, 2), ready: !!g };
   })().then((r) => {
     if (!r.ready) whyCache.delete(key); // OP.GG didn't answer: try again next time it's asked
     return r;
@@ -796,7 +798,7 @@ ipcMain.handle('meta:counterWhy', async (_e, pickKey, oppKey, role, delta) => {
   });
   whyCache.set(key, p);
   return p;
-});
+}
 
 // Items that answer the enemy team as a whole, next to the core build. What their five champions
 // do (healing, shields, damage type, crowd control, burst, tanks) is read from their kits; the
@@ -1060,6 +1062,58 @@ const CS10_TARGET = { top: 70, jungle: 60, middle: 72, bottom: 75 };
 let cs10 = null; // your CS when the clock passed 10:00 this game
 let winHistory = []; // [{ t: seconds, c: chance }] every 30 s of game time, for the trend line
 
+// The lane card for the start of the game: the matchup record, who holds the lane, and the two
+// or three things to know about the opponent. Same checked facts as "why this counters" in
+// champion select (counterWhy), cut down to short lines. Fetched once per matchup, in the
+// background, and attached to the advice when it's ready.
+const briefCache = new Map();
+function briefFor(ctx, a) {
+  if (!a.lane || !a.me || !ctx.champs[a.me.id] || !ctx.champs[a.lane.id]) return null;
+  const role = cleanRole(a.me.position) || cleanRole(mainRoles.get(a.me.id)) || '';
+  if (!role) return null;
+  const key = `${a.me.id}|${a.lane.id}|${role}`;
+  const hit = briefCache.get(key);
+  if (hit) return hit.value;
+  briefCache.set(key, { value: null });
+  laneBrief(ctx, a.me.id, a.lane.id, role).then((value) => {
+    if (value) briefCache.set(key, { value });
+    else setTimeout(() => briefCache.delete(key), 20000); // OP.GG didn't answer: try again shortly
+  }, () => briefCache.delete(key));
+  return null;
+}
+async function laneBrief(ctx, meId, oppId, role) {
+  const me = ctx.champs[meId];
+  const opp = ctx.champs[oppId];
+  const w = await counterWhy(me.key, opp.key, role, null);
+  if (!w) return null;
+  const lines = [];
+  if (w.lane === 'pick') lines.push({ tone: 'good', text: `You hold the lane early${w.playStyle ? `: play ${w.playStyle}` : ''}.` });
+  else if (w.lane === 'opp') lines.push({ tone: 'bad', text: `${opp.name} is stronger early${w.playStyle ? `: play ${w.playStyle}` : ': farm safely'}.` });
+  const pickOne = (list, kind) => list.find((x) => x.kind === kind);
+  for (const x of [pickOne(w.how, 'tip'), pickOne(w.watch, 'kit'), pickOne(w.why, 'kit'), pickOne(w.how, 'scaling') || pickOne(w.why, 'scaling'), pickOne(w.how, 'item')]) {
+    if (x && lines.length < 4) lines.push({ tone: w.watch.includes(x) ? 'bad' : w.why.includes(x) ? 'good' : '', text: x.text });
+  }
+  if (!w.ready && !lines.length) return null;
+  return { opp: opp.name, oppId, winRate: w.winRate != null && w.games >= 100 ? w.winRate : null, games: w.games, lines };
+}
+
+// Level 6, fed-enemy and one-time objective alerts (alerts.js), one at a time.
+const spikes = createAlerts();
+let spikeGame = '';
+const ultNames = {};
+async function spikeFor(ctx, a, isPreview) {
+  const gameKey = `${isPreview ? 'preview' : 'live'}|${a.me.id}|${a.enemies.map((e) => e.id).join(',')}`;
+  if (gameKey !== spikeGame) {
+    spikeGame = gameKey;
+    spikes.reset();
+  }
+  await Promise.all(a.enemies.filter((e) => !(e.id in ultNames)).map(async (e) => {
+    const f = await oppFacts(ctx, e.id).catch(() => null);
+    ultNames[e.id] = (f && f.ult) || '';
+  }));
+  return spikes.step({ gameTime: a.gameTime, mode: a.mode, me: a.me, laneId: a.lane ? a.lane.id : null, enemies: a.enemies, fed: a.threats.fed, ultOf: ultNames });
+}
+
 async function computeAdvice(game, isPreview) {
   try {
     const ctx = await getAdvisorCtx();
@@ -1100,6 +1154,10 @@ async function computeAdvice(game, isPreview) {
         a.win = { ...w, history: winHistory.slice(-80) };
       }
     }
+    if (a) {
+      a.brief = briefFor(ctx, a);
+      a.spike = await spikeFor(ctx, a, isPreview);
+    }
     // A preview update that finishes after the preview was stopped (or a real game started) is dropped.
     if (isPreview && (!previewTimer || live.active)) return;
     publishAdvice(a ? { ...a, preview: isPreview } : null);
@@ -1112,6 +1170,8 @@ live.on('data', (game) => {
   onGameData(game);
 });
 live.on('end', () => {
+  spikes.reset();
+  spikeGame = '';
   cs10 = null;
   winHistory = [];
   stopTrackingGameWindow();

@@ -1,6 +1,12 @@
-# Right Matchup, Counter Reasons & Live Patches
+# Lane Card & In-Game Alerts
 
-## New in 0.42
+## New in 0.43
+- **Lane card at game start.** For the first 2:30 the in-game overlay shows your matchup in a few lines: your win rate in it, who holds the lane early and how to play it, and what to respect in their kit. It comes back whenever the overlay opens up (while dead, or Ctrl+Shift+D).
+- **Who to play through.** When scouting finds a clear weak spot on their team (autofilled, first time on the champion, on a losing streak), the lane card names the lane to play through and why.
+- **Power spike alerts.** A line on the overlay when your lane opponent or their jungler reaches level 6 (with the ultimate's name, and a warning if you are still 5), at your opponent's level 11 and 16, and when an enemy becomes fed.
+- **Voidgrubs and Rift Herald reminders** one minute before they spawn (8:00 and 15:00), next to the dragon and Baron calls that were already there.
+
+## From 0.42
 - **Who is their laner?** Enemy roles are hidden in champion select. DraftWise now works out each enemy champion's real chance of playing your lane from all of their picks together, shows the candidates with percentages and your win rate against each, and only commits to a matchup once it is clear. Until then, **Safe picks** ranks champions by how they do against every candidate, so you don't pick into the wrong one.
 - **Counter their team.** Under the build: the items that answer what their team does (healing, burst, all-physical or all-magic damage, crowd control, tanks, shields), chosen from what players actually build on your champion, with win rates.
 - **Core build is the most popular build** for your champion and matchup. When a different build has the better record it is listed as "Best record" and can be switched to with Use.

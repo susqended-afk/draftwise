@@ -2284,6 +2284,17 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.43.0',
+    date: 'December 2026',
+    title: 'Lane Card & In-Game Alerts',
+    changes: [
+      { type: 'new', text: '<b>Lane card at game start:</b> for the first 2:30 the in-game overlay shows your matchup in a few lines: your win rate in it, who holds the lane early and how to play it, and what to respect in their kit. It comes back whenever the overlay opens up (while dead, or Ctrl+Shift+D).' },
+      { type: 'new', text: '<b>Who to play through:</b> when scouting finds a clear weak spot on their team (autofilled, first time on the champion, on a losing streak), the lane card names the lane to play through and why.' },
+      { type: 'new', text: '<b>Power spike alerts:</b> a line on the overlay when your lane opponent or their jungler reaches level 6 (with the ultimate\'s name, and a warning if you are still 5), at your opponent\'s level 11 and 16, and when an enemy becomes fed.' },
+      { type: 'new', text: '<b>Voidgrubs and Rift Herald reminders</b> one minute before they spawn (8:00 and 15:00), next to the dragon and Baron calls that were already there.' },
+    ],
+  },
+  {
     version: '0.42.0',
     date: 'December 2026',
     title: 'Right Matchup, Counter Reasons & Live Patches',

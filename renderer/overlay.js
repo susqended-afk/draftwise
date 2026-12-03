@@ -30,6 +30,14 @@ let peekUntil = 0;
 let laneSeen = null;
 let alert = null; // { text, until }
 let lastGameKey = '';
+let spikeId = 0; // the alert from the app (level 6, fed enemy, objective) being shown
+let spikeUntil = 0;
+const BRIEF_UNTIL = 150; // the lane card stays up for the first 2:30 of the game
+let briefWasOn = false;
+const gameNow = () => (latest ? latest.gameTime + Math.floor((Date.now() - receivedAt) / 1000) : 0);
+let gameSeenAt = 0; // when this game (or preview) first showed up here
+// The start of the game; in the preview, the first 25 seconds, so the card can be seen.
+const isEarly = () => !!latest && (latest.preview ? Date.now() - gameSeenAt < 25000 : gameNow() < BRIEF_UNTIL);
 
 function item(id) {
   return (data && data.items[id]) || { name: 'Item', icon: '' };
@@ -79,6 +87,11 @@ function render() {
   show($('#alert'), alertOn);
   if (alertOn) html($('#alert'), `<span class="tag alert">Lane</span><span class="txt">${esc(alert.text)}</span>`);
 
+  // Level 6, fed enemy and objective alerts: 12 seconds each.
+  const spikeOn = !!(a.spike && a.spike.id === spikeId && Date.now() < spikeUntil);
+  show($('#spike'), spikeOn);
+  if (spikeOn) html($('#spike'), `<span class="tag alert">${esc(a.spike.tag)}</span><span class="txt">${esc(a.spike.text)}</span>`);
+
   // Why the next item (or the level-up when the skill widget is off).
   const top = a.picks[0];
   if (lvlUp) html($('#why'), `<span class="tag lvlup">Level up</span><span class="txt"><b>${sk.next}</b> · ${esc(sk.names[sk.next] || '')} · max ${sk.maxOrder.join(' › ')}</span>`);
@@ -100,6 +113,19 @@ function render() {
 
   // Details
   const expanded = mode === 'expanded' || a.me.dead || Date.now() < peekUntil;
+
+  // Lane card: the matchup in a few lines, and who to play through, while you walk to lane.
+  // Later it's part of the opened-up view.
+  const b = a.brief;
+  const early = isEarly();
+  const briefOn = !!(b && (b.lines.length || b.winRate != null) && (early || expanded));
+  briefWasOn = briefOn && early;
+  show($('#brief'), briefOn);
+  if (briefOn) {
+    const wr = b.winRate != null ? `<span class="${b.winRate >= 0.5 ? 'up' : 'down'}">${Math.round(b.winRate * 100)}% for you</span>` : '';
+    const call = early && !expanded ? scoutCall() : '';
+    html($('#brief'), `<div class="b-head"><span class="tag why">Lane</span><b>vs ${esc(b.opp)}</b>${wr}</div>${b.lines.slice(0, expanded ? 2 : 4).map((l) => `<div class="b-line ${l.tone || ''}">${esc(l.text)}</div>`).join('')}${call}`);
+  }
   show($('#details'), expanded);
   if (expanded) {
     const ad = Math.round(a.threats.adShare * 100);
@@ -133,6 +159,16 @@ function scoutNotes() {
     const c = data.champions.find((x) => x.key === p.championId);
     return `<div class="d-note">${esc(c ? c.name : 'Enemy')}: ${esc(p.tags.map((t) => t.text).join(', '))}</div>`;
   }).join('');
+}
+// At game start: the enemy to play through, when scouting found a clear weak spot.
+const LANE_NAMES = { top: 'top', jungle: 'their jungle', middle: 'mid', bottom: 'bot', utility: 'bot' };
+function scoutCall() {
+  if (!scout || !data) return '';
+  const t = scout.players.filter((p) => !p.ally && p.weak).sort((x, y) => y.weak.score - x.weak.score)[0];
+  if (!t || t.weak.score < 2) return '';
+  const c = data.champions.find((x) => x.key === t.championId);
+  const where = LANE_NAMES[t.position];
+  return `<div class="b-line call"><b>${where ? `Play through ${esc(where)}` : 'Weak spot'}:</b> ${esc(c ? c.name : 'an enemy')} · ${esc(t.weak.why.slice(0, 2).join(', ').toLowerCase())}</div>`;
 }
 api.onScout((s) => {
   scout = s;
@@ -171,6 +207,9 @@ api.onAdvice((a) => {
       lastGameKey = gameKey;
       laneSeen = null;
       alert = null;
+      spikeId = 0;
+      spikeUntil = 0;
+      gameSeenAt = Date.now();
       lastTopPick = null;
       lastSwap = null;
     }
@@ -179,6 +218,10 @@ api.onAdvice((a) => {
     if ((lastTopPick && top !== lastTopPick) || (swapKey && swapKey !== lastSwap)) peekUntil = Date.now() + 8000;
     lastTopPick = top;
     lastSwap = swapKey;
+    if (a.spike && a.spike.id !== spikeId) {
+      spikeId = a.spike.id;
+      spikeUntil = Date.now() + 12000;
+    }
     // Lane opponent finished a new item.
     const fin = a.laneInfo ? a.laneInfo.finished : [];
     if (laneSeen && a.lane && data) {
@@ -204,7 +247,8 @@ setInterval(() => {
   if (!latest) return;
   tickClock();
   const now = Date.now();
-  if ((peekUntil && now >= peekUntil) || (alert && now >= alert.until)) {
+  if ((peekUntil && now >= peekUntil) || (alert && now >= alert.until) || (spikeUntil && now >= spikeUntil) || (briefWasOn && !isEarly())) {
+    if (spikeUntil && now >= spikeUntil) spikeUntil = 0;
     if (peekUntil && now >= peekUntil) peekUntil = 0;
     if (alert && now >= alert.until) alert = null;
     render();
