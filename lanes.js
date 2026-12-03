@@ -57,4 +57,52 @@ function assignRoles(weights) {
   return weights.map((w, i) => ({ role: best[i] || '', confidence: best[i] ? w[best[i]] || 0 : 0 }));
 }
 
-module.exports = { ROLES, roleWeights, assignRoles };
+// How likely each enemy is to be in each role, given who else is on their team.
+// Every way of giving the picked enemies different roles is weighed by how often each champion is
+// played there; a champion's chance for a role is the share of that weight where they hold it. So
+// Yasuo next to Zed is far more likely top or bot than Yasuo alone would be, and a flexible pick
+// stays uncertain instead of being forced into one lane. Roles nobody picked yet stay open: the
+// chances for a role across the picked enemies add up to less than 1 until all five are in.
+// Returns one { role, confidence, probs: { role: 0..1 } } per enemy; role is their most likely one
+// in the single most likely line-up, confidence the chance they really are there.
+function roleChances(weights) {
+  const n = Math.min(weights.length, ROLES.length);
+  if (!n) return [];
+  const FLOOR = 0.005;
+  const norm = weights.slice(0, n).map((w) => {
+    const total = ROLES.reduce((s, r) => s + Math.max(w[r] || 0, 0), 0);
+    return Object.fromEntries(ROLES.map((r) => [r, Math.max(total > 0 ? (w[r] || 0) / total : 1 / ROLES.length, FLOOR)]));
+  });
+  const sums = norm.map(() => Object.fromEntries(ROLES.map((r) => [r, 0])));
+  let total = 0;
+  let best = [];
+  let bestScore = -1;
+  const pick = [];
+  const used = new Set();
+  (function walk(i, score) {
+    if (i === n) {
+      total += score;
+      pick.forEach((r, k) => (sums[k][r] += score));
+      if (score > bestScore) {
+        bestScore = score;
+        best = pick.slice();
+      }
+      return;
+    }
+    for (const r of ROLES) {
+      if (used.has(r)) continue;
+      used.add(r);
+      pick.push(r);
+      walk(i + 1, score * norm[i][r]);
+      used.delete(r);
+      pick.pop();
+    }
+  })(0, 1);
+  return weights.map((w, i) => {
+    if (i >= n) return { role: '', confidence: 0, probs: {} };
+    const probs = Object.fromEntries(ROLES.map((r) => [r, total ? sums[i][r] / total : 0]));
+    return { role: best[i] || '', confidence: best[i] ? probs[best[i]] : 0, probs };
+  });
+}
+
+module.exports = { ROLES, roleWeights, assignRoles, roleChances };

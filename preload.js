@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('dw', {
   metaMatchup: (champKey, oppKey, role) => ipcRenderer.invoke('meta:matchup', champKey, oppKey, role),
   metaCounters: (oppKey, role, withKey) => ipcRenderer.invoke('meta:counters', oppKey, role, withKey),
   counterWhy: (pickKey, oppKey, role, delta) => ipcRenderer.invoke('meta:counterWhy', pickKey, oppKey, role, delta),
+  teamCounters: (champKey, role, enemyKeys) => ipcRenderer.invoke('meta:teamCounters', champKey, role, enemyKeys),
   metaBlind: (role, exclude, pool) => ipcRenderer.invoke('meta:blind', role, exclude, pool),
   metaChampion: (champKey, role) => ipcRenderer.invoke('meta:champion', champKey, role),
   metaSynergy: (champKey, role, allyRole) => ipcRenderer.invoke('meta:synergy', champKey, role, allyRole),

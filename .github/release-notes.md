@@ -1,17 +1,13 @@
-# Draft Board, Counter Reasons & Live Patches
+# Right Matchup, Counter Reasons & Live Patches
 
-## New
-- **Why a counter works.** In champion select, click any pick under "Counters vs…" to open the reasons: the head-to-head record and how much of it comes from the matchup itself, who holds the lane, who out-scales whom, what the two kits do to each other, how to play it, and what to watch out for. The best counter starts open.
-- **Blind picks show their matchups.** Before your lane opponent is known, click a blind pick to see its win rate against each opponent you are most likely to face.
-- **The Patch tab keeps itself current.** DraftWise looks for a new League patch every 30 minutes, when the client connects and after each game. When one lands, champions, items, builds, tier lists and the patch comparison reload without a restart.
-- **Rune and summoner spell changes** are listed in the Patch tab.
+## New in 0.42
+- **Who is their laner?** Enemy roles are hidden in champion select. DraftWise now works out each enemy champion's real chance of playing your lane from all of their picks together, shows the candidates with percentages and your win rate against each, and only commits to a matchup once it is clear. Until then, **Safe picks** ranks champions by how they do against every candidate, so you don't pick into the wrong one.
+- **Counter their team.** Under the build: the items that answer what their team does (healing, burst, all-physical or all-magic damage, crowd control, tanks, shields), chosen from what players actually build on your champion, with win rates.
+- **Core build is the most popular build** for your champion and matchup. When a different build has the better record it is listed as "Best record" and can be switched to with Use.
 
-## Fixed
-- A mid-patch hotfix no longer empties the Patch tab: the comparison is always against the previous patch.
-- Ability numbers that Riot publishes late are picked up as soon as they appear.
-- This build has the DraftWise icon again (0.39 shipped with a blank one).
-
-## Changed
-- New look: the draft is a board across the top (your team in blue, theirs in red), sections moved to the top bar so champion select gets the full width, and names and win rates are set large.
-- Tier lists, counters and builds are rebuilt every few hours in long sessions.
+## From 0.41
+- **Why a counter works.** Click any pick under "Counters vs…" to open the reasons: the head-to-head record, who holds the lane, who out-scales whom, what the two kits do to each other, how to play it, and what to watch out for.
+- **Blind picks show their matchups** against each opponent you are most likely to face.
+- **The Patch tab keeps itself current.** A new League patch is picked up within 30 minutes without restarting, and rune and summoner spell changes are listed. A mid-patch hotfix no longer empties the tab.
+- New look: the draft is a board across the top, sections moved to the top bar, names and win rates are set large. The app icon is back.
 - The experimental AI Coach from 0.39 has been removed.

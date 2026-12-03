@@ -291,6 +291,8 @@ const PET_ID = { 'Scorchclaw Pup': 1101, 'Gustwalker Hatchling': 1102, 'Mosstomp
 // common too (25%+ of games, 200+ games) and wins more after pulling it toward the average by 1,000
 // games; then the most played start with that pet.
 // Laners: the start with the best win rate, pulled toward the most popular start's by 800 games.
+const mostPlayed = (variants) => (variants || []).reduce((a, b) => (!a || (b.play || 0) > (a.play || 0) ? b : a), null);
+
 function bestStart(variants) {
   const all = (variants || []).filter((v) => v.ids?.length);
   if (!all.length) return { starter: null, pet: null, pets: [] };
@@ -327,8 +329,12 @@ const list = (x) => (Array.isArray(x) ? x : x ? [x] : []);
 function buildFromGuide(g, tierLabel = 'Emerald+') {
   const d = g?.data;
   if (!d) return null;
-  const core = bestCore(list(d.core_items));
-  const popular = list(d.core_items)[0];
+  // The core is the build most players go for; the one with the best record is offered next to it
+  // when it is a different build.
+  const variants = list(d.core_items).filter((v) => v.ids?.length >= 2);
+  const core = mostPlayed(variants);
+  const winning = bestCore(variants);
+  const popular = core;
   const slots = {};
   for (const s of d.single_items || []) slots[s.depth] = (s.items || []).filter((x) => x.ids?.length === 1).map(option);
   const opp = d.counters?.find((c) => String(c.champion_name).toLowerCase() === String(g.opponent_champion).toLowerCase());
@@ -347,7 +353,9 @@ function buildFromGuide(g, tierLabel = 'Emerald+') {
     ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(list(d.starter_items))),
     spells: first(d.summoner_spells),
     gameLengths: d.game_lengths || [],
-    popularCore: popular && core && popular.ids.join() !== core.ids.join() ? popular.ids : null,
+    corePick: core ? core.pick_rate || 0 : 0,
+    winCore: winning && core && winning.ids.join() !== core.ids.join() && winning.play ? { ids: winning.ids, games: winning.play, win: winning.win / winning.play } : null,
+    popularCore: null,
     tip: d.opponent_champion_tip || '',
     laneAdvantage: d.lane_advantage_champion || '',
     playStyle: d.recommended_play_style || '',
@@ -356,7 +364,7 @@ function buildFromGuide(g, tierLabel = 'Emerald+') {
 
 function buildFromAnalysis(a, tierLabel = 'Emerald+') {
   if (!a) return null;
-  const core = Array.isArray(a.core_items) ? bestCore(a.core_items) : a.core_items;
+  const core = Array.isArray(a.core_items) ? mostPlayed(a.core_items.filter((v) => v.ids?.length >= 2)) : a.core_items;
   const skills = first(a.skills);
   const boots = list(a.boots);
   const slots = {};
@@ -371,6 +379,7 @@ function buildFromAnalysis(a, tierLabel = 'Emerald+') {
     core: core?.ids || [],
     coreGames: core?.play || 0,
     coreWin: core?.play ? core.win / core.play : null,
+    corePick: core?.pick_rate || 0,
     boots: boots.filter((x) => x.ids?.length).map(option),
     slots,
     skills: skills?.order ? { order: skills.order.join(''), games: skills.play, winRate: skills.play ? skills.win / skills.play : 0 } : null,

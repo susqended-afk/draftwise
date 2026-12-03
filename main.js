@@ -11,7 +11,7 @@ const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list } = require(
 const { analyzeKit } = require('./kits');
 const { StatsCollector, createQueries, REGION_NAMES, BRACKETS } = require('./stats');
 const { createPersonal } = require('./personal');
-const { roleWeights, assignRoles } = require('./lanes');
+const { roleWeights, assignRoles, roleChances } = require('./lanes');
 const { scoutGame } = require('./scout');
 const { scoreCandidates, reasonsFor, dropList } = require('./coach');
 const { createSession } = require('./session');
@@ -588,6 +588,7 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
   const bDiamond = aDiamond ? buildFromAnalysis(aDiamond, 'Diamond+') : null;
   const bMaster = aMaster ? buildFromAnalysis(aMaster, 'Master+') : null;
   const altBuilds = [];
+  if (b.winCore) altBuilds.push({ label: 'Highest win rate build', source: 'win', core: b.winCore.ids.slice(0, 3), coreWin: b.winCore.win, coreGames: b.winCore.games });
   if (bDiamond && coreDiffers(bDiamond.core, b.core)) altBuilds.push({ label: 'Diamond+ Build', source: 'tier', core: bDiamond.core.slice(0, 3), coreWin: bDiamond.coreWin, coreGames: bDiamond.coreGames });
   if (bMaster && coreDiffers(bMaster.core, b.core) && (!altBuilds.length || coreDiffers(bMaster.core, altBuilds[0].core))) altBuilds.push({ label: 'Master+ Build', source: 'tier', core: bMaster.core.slice(0, 3), coreWin: bMaster.coreWin, coreGames: bMaster.coreGames });
   const poolItemsMap = Object.fromEntries(ctx.pool.map((p) => [String(p.id), p]));
@@ -606,6 +607,7 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
     core: b.core,
     coreWin: b.coreWin,
     coreGames: b.coreGames,
+    corePick: b.corePick || 0,
     boots: b.boots.slice(0, 2).map((x) => x.id),
     bootsData: b.boots.slice(0, 3).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 })),
     starter: b.starter ? b.starter.ids : [],
@@ -796,6 +798,85 @@ ipcMain.handle('meta:counterWhy', async (_e, pickKey, oppKey, role, delta) => {
   return p;
 });
 
+// Items that answer the enemy team as a whole, next to the core build. What their five champions
+// do (healing, shields, damage type, crowd control, burst, tanks) is read from their kits; the
+// items offered for each are ones players actually build on your champion, with how they do, so
+// nothing is suggested that doesn't fit the champion. Core items that already answer a threat
+// are marked instead of repeated.
+ipcMain.handle('meta:teamCounters', async (_e, champKey, role, enemyKeys) => {
+  role = cleanRole(role);
+  const ctx = await getAdvisorCtx();
+  const me = idOfKey(ctx, cleanId(champKey));
+  const ids = [...new Set((Array.isArray(enemyKeys) ? enemyKeys : []).map((k) => idOfKey(ctx, cleanId(k))).filter(Boolean))].slice(0, 5);
+  if (!me || !role || ids.length < 2) return { known: ids.length, needs: [] };
+  const [facts, mine, a] = await Promise.all([
+    Promise.all(ids.map((id) => oppFacts(ctx, id))),
+    oppFacts(ctx, me),
+    opgg.analysis(me, role, config.buildTier).catch(() => null),
+  ]);
+  const foes = facts.filter(Boolean).map((f, i) => ({ ...f, tags: ctx.champs[ids[i]].tags }));
+  const prof = champProfile(ctx.champs[me], mine?.kit || null);
+  const b = buildFromAnalysis(a, tierLabel());
+  // What players build on this champion, and how it does.
+  const built = new Map();
+  const seen = (o) => { if (o && o.id && (!built.has(o.id) || o.games > built.get(o.id).games)) built.set(o.id, { win: o.win, games: o.games || 0, pick: o.pick || 0 }); };
+  if (b) {
+    for (const slot of Object.values(b.slots)) slot.forEach(seen);
+    b.boots.forEach(seen);
+  }
+  const core = new Set(b ? b.core : []);
+  const n = foes.length;
+  const names = (xs) => { const v = xs.map((f) => f.name); return v.length <= 1 ? v.join('') : `${v.slice(0, -1).join(', ')} and ${v[v.length - 1]}`; };
+  const physical = foes.filter((f) => f.type === 'physical');
+  const magic = foes.filter((f) => f.type === 'magic');
+  const healers = foes.filter((f) => f.kit && f.kit.heals.length);
+  const shielders = foes.filter((f) => f.kit && f.kit.shields.length);
+  const ccCount = foes.reduce((sum, f) => sum + (f.kit ? f.kit.hardCc.length : 0), 0);
+  const ccFoes = foes.filter((f) => f.kit && f.kit.hardCc.length >= 2);
+  const assassins = foes.filter((f) => f.tags.includes('Assassin'));
+  const tanks = foes.filter((f) => f.tanky);
+  const marksmen = foes.filter((f) => f.tags.includes('Marksman'));
+  const needs = [];
+  const need = (weight, key, title, why, feats) => needs.push({ weight, key, title, why, feats });
+  if (healers.length) need(healers.length >= 2 ? 3 : 2, 'heal', 'Cut their healing', `${names(healers)} heal${healers.length === 1 ? 's' : ''} (${healers.slice(0, 2).map((f) => f.kit.heals[0]).join(', ')}).`, ['gw']);
+  if (assassins.length && prof.squishy) need(assassins.length >= 2 ? 3 : 2, 'burst', 'Survive their burst', `${names(assassins)} ${assassins.length === 1 ? 'is' : 'are'} built to dive one target and burst it down.`, ['stasis', 'spellshield', 'shield']);
+  if (n >= 3 && physical.length / n >= 0.6) need(physical.length / n >= 0.8 ? 3 : 2, 'armor', 'Armor', `${physical.length} of their ${n} deal mostly physical damage (${names(physical)}).`, ['armor']);
+  if (n >= 3 && magic.length / n >= 0.6) need(magic.length / n >= 0.8 ? 3 : 2, 'mr', 'Magic resist', `${magic.length} of their ${n} deal mostly magic damage (${names(magic)}).`, ['mr']);
+  if (ccCount >= 5 && ccFoes.length) need(2, 'cc', 'Shorten their crowd control', `Heavy crowd control from ${names(ccFoes)}.`, ['tenacity', 'cleanse']);
+  if (tanks.length >= 2) need(2, 'tanks', 'Get through their tanks', `${names(tanks)} will stack ${prof.ap ? 'magic resist' : 'armor'} and health.`, prof.ap ? ['mpen', 'maxhp'] : ['apen', 'maxhp']);
+  if (shielders.length >= 2) need(1.5, 'shields', 'Break their shields', `${names(shielders)} shield themselves or their team.`, ['antishield']);
+  if (marksmen.length && prof.tanky) need(1, 'crit', 'Blunt their marksman', `${names(marksmen)} deals damage with attacks and critical strikes.`, ['anticrit', 'antias']);
+
+  const statFit = (it) => Object.entries(prof.weights || {}).reduce((sum, [k, w]) => sum + w * (it.feat[k] || 0), 0);
+  const out = [];
+  const shown = new Set();
+  for (const nd of needs.sort((x, y) => y.weight - x.weight)) {
+    const cands = ctx.pool.filter((it) => nd.feats.some((f) => it.feat[f] > 0));
+    const withData = cands.filter((it) => built.has(it.id) && built.get(it.id).games >= 30).sort((x, y) => built.get(y.id).pick - built.get(x.id).pick || built.get(y.id).games - built.get(x.id).games);
+    let picks = withData.slice(0, 2).map((it) => ({ id: it.id, ...built.get(it.id), inCore: core.has(it.id) }));
+    const inCore = cands.filter((it) => core.has(it.id) && !picks.some((x) => x.id === it.id)).slice(0, 1).map((it) => ({ id: it.id, win: null, games: 0, pick: 0, inCore: true }));
+    picks = [...inCore, ...picks].slice(0, 2);
+    if (!picks.length) {
+      // Nobody builds an answer on this champion often enough to have a record: offer the one whose
+      // stats suit the champion best, and say that it's off the usual build.
+      const fit = cands.filter((it) => !it.boots).map((it) => ({ it, fit: statFit(it) })).filter((x) => x.fit >= 0.6).sort((x, y) => y.fit - x.fit)[0];
+      if (fit) picks = [{ id: fit.it.id, win: null, games: 0, pick: 0, rare: true, inCore: false }];
+    }
+    // One item can answer two threats (Zhonya's: burst and physical damage). Show it once and
+    // note the second thing it covers.
+    const fresh = picks.filter((x) => !shown.has(x.id));
+    if (!fresh.length && picks.length) {
+      const earlier = out.find((o) => o.items.some((x) => x.id === picks[0].id));
+      if (earlier) earlier.also.push(`${nd.title.toLowerCase()}: ${nd.why}`);
+      continue;
+    }
+    fresh.forEach((x) => shown.add(x.id));
+    if (fresh.length) out.push({ key: nd.key, title: nd.title, why: nd.why, items: fresh, also: [] });
+    if (out.length >= 4) break;
+  }
+  return { known: n, needs: out, source: b ? b.source : '' };
+});
+
 // ---- Before your lane opponent is picked ----
 // The likely field (the champions most played in your lane, minus anyone picked or banned), the
 // picks that do best against that whole field, and the answer to each of the most likely opponents.
@@ -915,6 +996,7 @@ ipcMain.handle('meta:champion', async (_e, champKey, role) => {
     core: b.core,
     coreWin: b.coreWin,
     coreGames: b.coreGames,
+    corePick: b.corePick || 0,
     boots: b.boots.map((x) => x.id),
     bootsData: b.boots.slice(0, 3).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 })),
     later: [4, 5, 6].map((s) => (b.slots[s] || []).slice(0, 4).map((x) => ({ id: x.id, win: x.win, games: x.games || 0 }))),
@@ -1526,8 +1608,9 @@ ipcMain.handle('select:enemyRoles', async (_e, enemies) => {
     // Last resort: Riot LCU position list (coarse — only lists possible roles, no frequency).
     return roleWeights(pos[x.key] || [], tagsOf(x.key), null);
   });
-  const roles = assignRoles(weights);
-  return known.map((x, i) => ({ key: x.key, ...roles[i] }));
+  const roles = roleChances(weights);
+  // sure: the client itself told us the role (rare for the enemy team, but exact when it happens).
+  return known.map((x, i) => ({ key: x.key, ...roles[i], sure: !!x.position }));
 });
 lcu.on('champselect', (s) => {
   send('lcu:champselect', s);

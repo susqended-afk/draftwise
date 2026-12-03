@@ -348,3 +348,35 @@ body.dim .backdrop-shade { background: var(--bg); }
   .player small { display: none; }
   .page-head h2 { font-size: 40px; }
 }
+
+/* Build card: counter their team */
+.tc-sec { border-color: rgba(var(--accent-rgb), .35); }
+.tc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.tc-row:first-of-type { border-top: 0; }
+.tc-what { display: grid; gap: 1px; min-width: 0; }
+.tc-what b { font-size: 14px; }
+.tc-what small { font-size: 12.5px; line-height: 1.4; color: var(--text-2); }
+.tc-items { display: flex; gap: 8px; }
+.tc-item { display: grid; justify-items: center; gap: 3px; width: 64px; text-align: center; }
+.tc-item img { width: 36px; height: 36px; border-radius: 5px; border: 1px solid var(--line-2); }
+.tc-name { font-size: 11.5px; line-height: 1.2; color: var(--text-2); max-height: 2.4em; overflow: hidden; }
+.tc-note { font-size: 11.5px; color: var(--muted); }
+.tc-note.in { color: var(--good); }
+.tc-foot { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+
+/* Your lane: who their laner could be */
+.who-list { display: grid; gap: 6px; }
+.who-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(60px, 1.2fr) 40px 52px; align-items: center; gap: 10px; font-size: 14px; }
+.who-row img, .who-blank { width: 30px; height: 30px; border-radius: 5px; }
+.who-blank { border: 1px dashed var(--line-2); }
+.who-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who-row.open .who-name { font-weight: 500; color: var(--muted); }
+.who-bar { height: 6px; border-radius: 3px; background: rgba(150, 165, 215, .14); overflow: hidden; }
+.who-bar i { display: block; height: 100%; background: var(--red); border-radius: 3px; }
+.who-row.open .who-bar i { background: var(--dim); }
+.who-row b { text-align: right; }
+.who-you { text-align: right; font-weight: 700; }
+.sub-head { display: flex; justify-content: space-between; align-items: baseline; }
+.who-head-you { font-weight: 500; }
+.r-row.safe { grid-template-columns: minmax(0, 1fr) 62px 50px 16px; }
+.tc-also { color: var(--muted) !important; }
