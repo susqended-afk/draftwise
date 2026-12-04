@@ -48,7 +48,7 @@ const DEFAULTS = {
   statsBracket: 'master', // whose games the win rates come from: master, diamond (Diamond+) or emerald (Emerald+)
   riotKey: '', // encrypted with Windows' data protection when available
   lpGoal: 0, // LP to win this session (0 = no goal)
-  discordPresence: true, // show "Playing DraftWise" with your League status on Discord
+  discordPresence: true, // show "Playing League using DraftWise" with your League status on Discord
   overlayPos: {}, // where each overlay widget was dragged to: { build: { dx, dy }, skills: { dx, dy } }
 };
 const OVERLAY_HOTKEY = 'CommandOrControl+Shift+D'; // compact -> expanded -> hidden
@@ -1303,7 +1303,7 @@ async function autoAcceptMatch() {
 }
 
 // ---- Discord status ----
-// "Playing DraftWise" on your Discord profile, with what you're doing in League. Only while the
+// "Playing League using DraftWise" on your Discord profile, with what you're doing. Only while the
 // League client or a game is open, and only when the switch in Settings is on. The application
 // ID is public (it names the Discord application); it is not a secret.
 const DISCORD_APP_ID = '1578198808276500652';
@@ -1318,20 +1318,21 @@ async function presenceNow() {
   const bundle = await dd.bundle().catch(() => null);
   const champs = bundle ? bundle.champions : [];
   const withChamp = (c, role) => (c ? { image: /^https:/.test(c.icon) ? c.icon : undefined, imageText: c.name, who: `${c.name}${ROLE_SHORT[role] ? ` ${ROLE_SHORT[role]}` : ''}` } : {});
-  const base = { details: 'League of Legends' };
+  // The Discord application is named "League using DraftWise", so the first line is what you're
+  // doing and the second is your champion and role.
   if (inGame) {
     if (!gameStartedAt) gameStartedAt = Date.now() - (advice.gameTime || 0) * 1000;
     const w = withChamp(champs.find((c) => c.id === advice.me.id), advice.me.position);
-    return { ...base, state: w.who ? `In game · ${w.who}` : 'In game', start: gameStartedAt, image: w.image, imageText: w.imageText };
+    return { details: 'In game', state: w.who, start: gameStartedAt, image: w.image, imageText: w.imageText };
   }
   gameStartedAt = 0;
   if (lcu.phase === 'ChampSelect') {
     const me = selectSession ? (selectSession.myTeam || []).find((p) => p.cellId === selectSession.localPlayerCellId) : null;
     const w = withChamp(me && me.championId ? champs.find((c) => c.key === me.championId) : null, me ? String(me.assignedPosition || '').toLowerCase() : '');
-    return { ...base, state: w.who ? `Champion select · ${w.who}` : 'Champion select', image: w.image, imageText: w.imageText };
+    return { details: 'Champion select', state: w.who, image: w.image, imageText: w.imageText };
   }
   const text = { Lobby: 'In lobby', Matchmaking: 'In queue', ReadyCheck: 'Match found', GameStart: 'Loading in', InProgress: 'In game', Reconnect: 'In game', WaitingForStats: 'Game over', PreEndOfGame: 'Game over', EndOfGame: 'Game over' }[lcu.phase];
-  return { ...base, state: text || 'In the client' };
+  return { details: text || 'In the client' };
 }
 let presenceBusy = false;
 let presenceAgain = false;

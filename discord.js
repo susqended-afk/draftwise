@@ -1,4 +1,4 @@
-// Discord Rich Presence: shows "Playing DraftWise" on your Discord profile with what you're doing
+// Discord Rich Presence: shows "Playing League using DraftWise" on your Discord profile with what you're doing
 // in League (in queue, champion select, in game on a champion). Talks to the Discord app on this
 // PC over its local pipe; nothing is sent anywhere else, and nothing happens when Discord isn't
 // running. Turned on and off in Settings.
