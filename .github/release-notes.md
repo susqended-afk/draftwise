@@ -1,6 +1,9 @@
-# Lane Card & In-Game Alerts
+# Discord Status
 
-## New in 0.43
+## New in 0.44
+- **Discord status.** Your Discord profile shows "Playing DraftWise" with what you're doing in League: in lobby, in queue, champion select, or in game with your champion, role and the game clock. Only while League is open and Discord is running on the same PC. Turn it off in Settings → Discord.
+
+## From 0.43
 - **Lane card at game start.** For the first 2:30 the in-game overlay shows your matchup in a few lines: your win rate in it, who holds the lane early and how to play it, and what to respect in their kit. It comes back whenever the overlay opens up (while dead, or Ctrl+Shift+D).
 - **Who to play through.** When scouting finds a clear weak spot on their team (autofilled, first time on the champion, on a losing streak), the lane card names the lane to play through and why.
 - **Power spike alerts.** A line on the overlay when your lane opponent or their jungler reaches level 6 (with the ultimate's name, and a warning if you are still 5), at your opponent's level 11 and 16, and when an enemy becomes fed.

@@ -21,6 +21,7 @@ const offmeta = require('./offmeta');
 const { roleCoach, climbPlan, focusFrom } = require('./climb');
 const { gamePlan } = require('./plan');
 const { createAlerts } = require('./alerts');
+const { DiscordPresence } = require('./discord');
 const { champProfile, damageTypeOf } = require('./advisor');
 const { gameWindowRect } = require('./gamewindow');
 const { skillPlan, nextSkill } = require('./skills');
@@ -47,6 +48,7 @@ const DEFAULTS = {
   statsBracket: 'master', // whose games the win rates come from: master, diamond (Diamond+) or emerald (Emerald+)
   riotKey: '', // encrypted with Windows' data protection when available
   lpGoal: 0, // LP to win this session (0 = no goal)
+  discordPresence: true, // show "Playing DraftWise" with your League status on Discord
   overlayPos: {}, // where each overlay widget was dragged to: { build: { dx, dy }, skills: { dx, dy } }
 };
 const OVERLAY_HOTKEY = 'CommandOrControl+Shift+D'; // compact -> expanded -> hidden
@@ -1170,6 +1172,8 @@ live.on('data', (game) => {
   onGameData(game);
 });
 live.on('end', () => {
+  gameStartedAt = 0;
+  setTimeout(updatePresence, 500);
   spikes.reset();
   spikeGame = '';
   cs10 = null;
@@ -1213,6 +1217,7 @@ ipcMain.handle('config:set', (_e, patch) => {
   saveConfig();
   if ('alwaysOnTop' in patch && win) win.setAlwaysOnTop(!!config.alwaysOnTop);
   if ('overlay' in patch || 'skillOverlay' in patch) syncOverlay();
+  if ('discordPresence' in patch) updatePresence();
   if ('lpGoal' in patch && session) send('session:updated', session.summary(config.lpGoal));
   return config;
 });
@@ -1297,8 +1302,54 @@ async function autoAcceptMatch() {
   }
 }
 
+// ---- Discord status ----
+// "Playing DraftWise" on your Discord profile, with what you're doing in League. Only while the
+// League client or a game is open, and only when the switch in Settings is on. The application
+// ID is public (it names the Discord application); it is not a secret.
+const DISCORD_APP_ID = '1578198808276500652';
+const discord = new DiscordPresence(DISCORD_APP_ID);
+const ROLE_SHORT = { top: 'top', jungle: 'jungle', middle: 'mid', bottom: 'bot', utility: 'support' };
+let selectSession = null;
+let gameStartedAt = 0;
+async function presenceNow() {
+  if (!config.discordPresence || previewTimer) return null;
+  const inGame = live.active && advice && !advice.preview;
+  if (!inGame && !lcu.connected) return null;
+  const bundle = await dd.bundle().catch(() => null);
+  const champs = bundle ? bundle.champions : [];
+  const withChamp = (c, role) => (c ? { image: /^https:/.test(c.icon) ? c.icon : undefined, imageText: c.name, who: `${c.name}${ROLE_SHORT[role] ? ` ${ROLE_SHORT[role]}` : ''}` } : {});
+  const base = { details: 'League of Legends' };
+  if (inGame) {
+    if (!gameStartedAt) gameStartedAt = Date.now() - (advice.gameTime || 0) * 1000;
+    const w = withChamp(champs.find((c) => c.id === advice.me.id), advice.me.position);
+    return { ...base, state: w.who ? `In game · ${w.who}` : 'In game', start: gameStartedAt, image: w.image, imageText: w.imageText };
+  }
+  gameStartedAt = 0;
+  if (lcu.phase === 'ChampSelect') {
+    const me = selectSession ? (selectSession.myTeam || []).find((p) => p.cellId === selectSession.localPlayerCellId) : null;
+    const w = withChamp(me && me.championId ? champs.find((c) => c.key === me.championId) : null, me ? String(me.assignedPosition || '').toLowerCase() : '');
+    return { ...base, state: w.who ? `Champion select · ${w.who}` : 'Champion select', image: w.image, imageText: w.imageText };
+  }
+  const text = { Lobby: 'In lobby', Matchmaking: 'In queue', ReadyCheck: 'Match found', GameStart: 'Loading in', InProgress: 'In game', Reconnect: 'In game', WaitingForStats: 'Game over', PreEndOfGame: 'Game over', EndOfGame: 'Game over' }[lcu.phase];
+  return { ...base, state: text || 'In the client' };
+}
+let presenceBusy = false;
+let presenceAgain = false;
+async function updatePresence() {
+  if (presenceBusy) { presenceAgain = true; return; }
+  presenceBusy = true;
+  try {
+    discord.set(await presenceNow());
+  } catch {} finally {
+    presenceBusy = false;
+    if (presenceAgain) { presenceAgain = false; updatePresence(); }
+  }
+}
+setInterval(updatePresence, 20000); // Discord opened later, or a missed change
+
 lcu.on('status', (s) => {
   send('lcu:status', s);
+  updatePresence();
   if (s.phase === 'ReadyCheck' && lastPhase !== 'ReadyCheck' && config.autoAccept) autoAcceptMatch();
   if (s.connected && s.summoner?.puuid && s.summoner.puuid !== syncedFor) {
     syncedFor = s.summoner.puuid;
@@ -1673,6 +1724,8 @@ ipcMain.handle('select:enemyRoles', async (_e, enemies) => {
   return known.map((x, i) => ({ key: x.key, ...roles[i], sure: !!x.position }));
 });
 lcu.on('champselect', (s) => {
+  selectSession = s;
+  updatePresence();
   send('lcu:champselect', s);
   // Pre-warm OP.GG role-rate data so it's cached before the first enemyRoles call.
   loadOpggRoleRates().catch(() => {});
@@ -1865,7 +1918,10 @@ app.whenReady().then(() => {
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  discord.close();
+});
 
 app.on('window-all-closed', () => {
   lcu.stop();

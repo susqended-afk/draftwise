@@ -2284,6 +2284,14 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.44.0',
+    date: 'December 2026',
+    title: 'Discord Status',
+    changes: [
+      { type: 'new', text: '<b>Discord status:</b> your Discord profile shows "Playing DraftWise" with what you\'re doing in League: in lobby, in queue, champion select, or in game with your champion, role and the game clock. Only while League is open and Discord is running on the same PC. Turn it off in Settings → Discord.' },
+    ],
+  },
+  {
     version: '0.43.0',
     date: 'December 2026',
     title: 'Lane Card & In-Game Alerts',
