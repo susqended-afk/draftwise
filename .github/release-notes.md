@@ -1,6 +1,9 @@
-# Discord Status
+# Update Fix & Discord Status
 
-## New in 0.44.1
+## New in 0.44.2
+- **Fixed updates that stopped at "Failed to uninstall old application files".** On some PCs the update closed DraftWise and then gave up, leaving the old version installed. The installer now carries on and writes the new version over the old one.
+
+## From 0.44
 - **Discord status.** Your Discord profile shows "Playing League using DraftWise" with what you're doing in League: in lobby, in queue, champion select, or in game with your champion, role and the game clock. Only while League is open and Discord is running on the same PC. Turn it off in Settings → Discord.
 
 ## From 0.43

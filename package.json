@@ -1,7 +1,7 @@
 {
   "name": "draftwise",
   "productName": "Draftwise",
-  "version": "0.44.1",
+  "version": "0.44.2",
   "description": "DraftWise.lol: League of Legends draft, build and in-game companion",
   "author": "Draftwise",
   "main": "main.js",
@@ -43,7 +43,8 @@
     },
     "nsis": {
       "oneClick": true,
-      "artifactName": "Draftwise-Setup-${version}.${ext}"
+      "artifactName": "Draftwise-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
     }
   }
 }

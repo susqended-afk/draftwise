@@ -2284,6 +2284,14 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.44.2',
+    date: 'December 2026',
+    title: 'Update Fix',
+    changes: [
+      { type: 'fix', text: '<b>Updates that stopped at "Failed to uninstall old application files":</b> on some PCs the update closed DraftWise and then gave up, leaving the old version. The installer now carries on and writes the new version over the old one.' },
+    ],
+  },
+  {
     version: '0.44.1',
     date: 'December 2026',
     title: 'Discord Status',
