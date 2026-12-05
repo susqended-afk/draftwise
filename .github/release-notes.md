@@ -1,6 +1,16 @@
-# Update Fix & Discord Status
+# Teamfight Tactics
 
-## New in 0.44.2
+## New in 0.45
+- **TFT tab.** The current meta comps ranked by average placement, each with its final board, level 5 and level 7 boards, carries and their items, traits, and a level and roll plan. Refreshes every few hours and on every new patch.
+- **Level and roll plans.** Every comp is marked Slow roll, Fast 8 or Fast 9 with a step-by-step plan for when to level, when to roll and when to stop, plus a How to play page covering gold, rolling, items and positioning.
+- **Comp planner.** Click the champions and item components you have and the comps re-rank by fit, with which champions you still need and which carry items you can build right now.
+- **Items and champions.** A recipe grid, the best holders for every item, and for every champion the item sets players run with their average placement and top 4 rate.
+- **Augments.** Every augment with what it does and the meta comps it fits. No win rates: Riot does not allow apps to show them.
+- **Pinned comp overlay.** Pin a comp and it stays on screen during a TFT game with its units, carry items and recipes, and early and mid boards.
+- **Your TFT games.** Rank, average placement and top 4 rate over your recent games, and your best carries.
+- DraftWise does not read your TFT board, shop or gold during a game. The client does not provide them and Riot does not allow live advice in TFT.
+
+## From 0.44
 - **Fixed updates that stopped at "Failed to uninstall old application files".** On some PCs the update closed DraftWise and then gave up, leaving the old version installed. The installer now carries on and writes the new version over the old one.
 
 ## From 0.44

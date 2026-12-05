@@ -1,0 +1,24 @@
+.panel.tft { width: 306px; }
+.panel.tft .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tf-body { padding: 8px 9px 9px; display: grid; gap: 7px; }
+.tf-units { display: flex; flex-wrap: wrap; gap: 3px; }
+.tf-unit { width: 28px; height: 28px; border-radius: 5px; overflow: hidden; position: relative; display: inline-grid; place-items: center; background: #1b2031; box-shadow: inset 0 0 0 2px var(--cc, #555); flex: none; }
+.tf-unit img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 78% 20%; }
+.tf-unit::after { content: ""; position: absolute; inset: 0; border-radius: 5px; box-shadow: inset 0 0 0 2px var(--cc, #555); }
+.tf-unit i { font: 700 9px sans-serif; font-style: normal; color: #c3c5d2; }
+.tf-unit.sm { width: 22px; height: 22px; }
+.tf-unit.core { outline: 1.5px solid #4fe0a0; outline-offset: 1px; }
+.c1 { --cc: #8b93a8; } .c2 { --cc: #3fbf7a; } .c3 { --cc: #4d9bff; } .c4 { --cc: #c36bf5; } .c5 { --cc: #f0b93e; }
+.tf-carry { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.tf-carry b { width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f3f0e9; font-weight: 600; }
+.tf-its { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+.tf-item { width: 20px; height: 20px; border-radius: 4px; overflow: hidden; position: relative; display: inline-grid; place-items: center; background: #242a3f; flex: none; }
+.tf-item img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tf-item i { font: 700 7px sans-serif; font-style: normal; color: #8d92a8; }
+.tf-recipe { display: inline-flex; flex-direction: column; gap: 1px; margin-right: 3px; }
+.tf-recipe .tf-item { width: 9.5px; height: 9.5px; border-radius: 2px; }
+.tf-recipe .tf-item i { display: none; }
+.tf-line { display: flex; align-items: center; gap: 7px; }
+.tf-tag { font: 700 9.5px sans-serif; color: #8d92a8; width: 26px; flex: none; }
+.tf-traits { display: flex; flex-wrap: wrap; gap: 3px 9px; font-size: 10.5px; color: #c3c5d2; }
+.tf-traits b { color: #f3f0e9; }

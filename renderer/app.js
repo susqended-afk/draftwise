@@ -122,6 +122,7 @@ function show(view) {
   if (view === 'tiers') renderTierList();
   if (view === 'patch') renderPatchNotes();
   if (view === 'lolpatch') renderLolPatch();
+  if (view === 'tft' && typeof renderTft === 'function') renderTft();
   refreshArt();
 }
 $$('.rail-item').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
@@ -2283,6 +2284,21 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.45.0',
+    date: 'December 2026',
+    title: 'Teamfight Tactics',
+    changes: [
+      { type: 'new', text: '<b>TFT tab:</b> the current meta comps ranked by average placement, each with its final board, level 5 and level 7 boards, carries and their items, traits, and a level and roll plan. Refreshes every few hours and on every new patch.' },
+      { type: 'new', text: '<b>Level and roll plans:</b> every comp is marked Slow roll, Fast 8 or Fast 9 with a step-by-step plan for when to level, when to roll and when to stop, plus a How to play page covering gold, rolling, items and positioning.' },
+      { type: 'new', text: '<b>Comp planner:</b> click the champions and item components you have and the comps re-rank by fit, with which champions you still need and which carry items you can build right now.' },
+      { type: 'new', text: '<b>Items and champions:</b> a recipe grid, the best holders for every item, and for every champion the item sets players run with their average placement and top 4 rate.' },
+      { type: 'new', text: '<b>Augments:</b> every augment with what it does and the meta comps it fits. No win rates: Riot does not allow apps to show them.' },
+      { type: 'new', text: '<b>Pinned comp overlay:</b> pin a comp and it stays on screen during a TFT game with its units, carry items and recipes, and early and mid boards. The League overlays stay out of the way in TFT.' },
+      { type: 'new', text: '<b>Your TFT games:</b> rank, average placement and top 4 rate over your recent games, and your best carries.' },
+      { type: 'improve', text: 'DraftWise does not read your TFT board, shop or gold during a game. The client does not provide them and Riot does not allow live advice in TFT, so everything here is from before the game or from what you click in.' },
+    ],
+  },
   {
     version: '0.44.2',
     date: 'December 2026',

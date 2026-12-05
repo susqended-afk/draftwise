@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self'; img-src 'self' data: https://ddragon.leagueoflegends.com https://raw.communitydragon.org; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self'; img-src 'self' data: https://ddragon.leagueoflegends.com https://raw.communitydragon.org https://c-tft-api.op.gg; style-src 'self' 'unsafe-inline'; script-src 'self'" />
   <title>DraftWise.lol</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="theme.css" />
   <link rel="stylesheet" href="redesign.css" />
+  <link rel="stylesheet" href="tft.css" />
 </head>
 <body class="on-live">
   <div class="backdrop">
@@ -34,6 +35,7 @@
       <button class="rail-item" data-view="champs"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/></svg><span>Champions</span></button>
       <button class="rail-item" data-view="tiers"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h6"/><circle cx="19" cy="17" r="2.5"/></svg><span>Tier list</span></button>
       <button class="rail-item" data-view="lolpatch"><svg viewBox="0 0 24 24"><path d="M7 17l5-5 3 3 5-6"/><path d="M15 9h5v5"/><path d="M4 4v16h16"/></svg><span>Patch</span><i class="news-dot" aria-hidden="true"></i></button>
+      <button class="rail-item" data-view="tft"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 4.5v9L12 21l-7.5-4.5v-9z"/><path d="M12 8.5l3.5 2v4l-3.5 2-3.5-2v-4z"/></svg><span>TFT</span></button>
       <button class="rail-item" data-view="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Profile</span></button>
       <div class="rail-spacer"></div>
       <button class="rail-item" data-view="patch"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg><span>What's new</span></button>
@@ -224,6 +226,11 @@
         <div id="tierBody"></div>
       </section>
 
+      <!-- ============ TEAMFIGHT TACTICS ============ -->
+      <section class="view" id="view-tft">
+        <div id="tftBody"></div>
+      </section>
+
       <!-- ============ PATCH NOTES ============ -->
       <section class="view" id="view-patch">
         <div id="patchBody"></div>
@@ -311,5 +318,6 @@
   <div class="snack hidden" id="snack"></div>
   <script src="morph.js"></script>
   <script src="app.js"></script>
+  <script src="tft.js"></script>
 </body>
 </html>

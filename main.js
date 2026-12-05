@@ -22,6 +22,8 @@ const { roleCoach, climbPlan, focusFrom } = require('./climb');
 const { gamePlan } = require('./plan');
 const { createAlerts } = require('./alerts');
 const { DiscordPresence } = require('./discord');
+const { createTFT } = require('./tft');
+const tftPlan = require('./tftplan');
 const { champProfile, damageTypeOf } = require('./advisor');
 const { gameWindowRect } = require('./gamewindow');
 const { skillPlan, nextSkill } = require('./skills');
@@ -48,6 +50,7 @@ const DEFAULTS = {
   statsBracket: 'master', // whose games the win rates come from: master, diamond (Diamond+) or emerald (Emerald+)
   riotKey: '', // encrypted with Windows' data protection when available
   lpGoal: 0, // LP to win this session (0 = no goal)
+  tftPin: '', // the TFT comp pinned to the in-game overlay
   discordPresence: true, // show "Playing League using DraftWise" with your League status on Discord
   overlayPos: {}, // where each overlay widget was dragged to: { build: { dx, dy }, skills: { dx, dy } }
 };
@@ -136,6 +139,7 @@ function createWindow() {
 const OVERLAY_KINDS = {
   build: { file: 'overlay.html', width: 310, height: 420 },
   skills: { file: 'skills-overlay.html', width: 270, height: 110 },
+  tft: { file: 'tft-overlay.html', width: 320, height: 470 },
 };
 let gameRect = null; // the League game window, in screen DIPs, when we can find it
 
@@ -229,7 +233,11 @@ function ensureOverlay(kind) {
 function syncOverlay() {
   sendOverlayState();
   for (const kind of Object.keys(OVERLAY_KINDS)) {
-    const want = (moveMode || (!!advice && config.overlay && overlayMode !== 'hidden')) && (kind !== 'skills' || config.skillOverlay);
+    // The TFT overlay shows the comp you pinned, during a TFT game (or its preview); the League
+    // overlays show during a League game.
+    const want = kind === 'tft'
+      ? (tftActive() && !!config.tftPin && (moveMode || (config.overlay && overlayMode !== 'hidden')))
+      : !tftActive() && (moveMode || (!!advice && config.overlay && overlayMode !== 'hidden')) && (kind !== 'skills' || config.skillOverlay);
     const o = overlays[kind];
     if (want) {
       const w = ensureOverlay(kind);
@@ -1302,6 +1310,57 @@ async function autoAcceptMatch() {
   }
 }
 
+// ---- Teamfight Tactics ----
+// The TFT tab's data, the comp planner, and the pinned-comp overlay. Nothing here reads the TFT
+// game itself: the overlay shows the comp you chose, the way a second monitor would.
+let tft = null;
+let tftGame = false; // a TFT game is running (from the client's game flow)
+let tftPreview = false;
+const tftActive = () => tftGame || tftPreview;
+async function refreshTftGame() {
+  let on = false;
+  if (lcu.connected && ['GameStart', 'InProgress', 'Reconnect'].includes(lcu.phase)) {
+    const s = await lcu.get('/lol-gameflow/v1/session').catch(() => null);
+    const q = s && s.gameData && s.gameData.queue;
+    on = !!q && (q.gameMode === 'TFT' || q.mapId === 22 || /TFT/i.test(String(q.type || '')));
+  }
+  if (on !== tftGame) {
+    tftGame = on;
+    send('tft:game', tftActive());
+    syncOverlay();
+    updatePresence();
+  }
+}
+ipcMain.handle('tft:bundle', async () => {
+  try {
+    return { ...(await tft.bundle()), pin: config.tftPin, inGame: tftActive() };
+  } catch (err) {
+    return { ready: false, error: String(err.message || err), decks: [], champions: {}, traits: {}, items: {}, components: [], augments: [], pin: config.tftPin };
+  }
+});
+ipcMain.handle('tft:unit', (_e, id) => tft.unit(String(id || '')));
+ipcMain.handle('tft:holders', (_e, id) => tft.holders(String(id || '')));
+ipcMain.handle('tft:you', () => tft.you().catch(() => ({ connected: false })));
+ipcMain.handle('tft:plan', async (_e, have) => {
+  const b = await tft.bundle();
+  const mine = { units: Array.isArray(have && have.units) ? have.units.map(String) : [], components: Array.isArray(have && have.components) ? have.components.map(String) : [] };
+  return { ranked: tftPlan.rankDecks(b.decks, mine, b.items), craftable: tftPlan.craftable(mine.components, b.items) };
+});
+ipcMain.handle('tft:pin', (_e, id) => {
+  config.tftPin = String(id || '');
+  saveConfig();
+  send('tft:pin', config.tftPin);
+  for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.webContents.send('tft:pin', config.tftPin);
+  syncOverlay();
+  return config.tftPin;
+});
+ipcMain.handle('tft:preview', (_e, on) => {
+  tftPreview = !!on;
+  send('tft:game', tftActive());
+  syncOverlay();
+  return tftPreview;
+});
+
 // ---- Discord status ----
 // "Playing League using DraftWise" on your Discord profile, with what you're doing. Only while the
 // League client or a game is open, and only when the switch in Settings is on. The application
@@ -1318,6 +1377,7 @@ async function presenceNow() {
   const bundle = await dd.bundle().catch(() => null);
   const champs = bundle ? bundle.champions : [];
   const withChamp = (c, role) => (c ? { image: /^https:/.test(c.icon) ? c.icon : undefined, imageText: c.name, who: `${c.name}${ROLE_SHORT[role] ? ` ${ROLE_SHORT[role]}` : ''}` } : {});
+  if (tftGame) return { details: 'Teamfight Tactics', state: 'In game' };
   // The Discord application is named "League using DraftWise", so the first line is what you're
   // doing and the second is your champion and role.
   if (inGame) {
@@ -1351,6 +1411,7 @@ setInterval(updatePresence, 20000); // Discord opened later, or a missed change
 lcu.on('status', (s) => {
   send('lcu:status', s);
   updatePresence();
+  refreshTftGame();
   if (s.phase === 'ReadyCheck' && lastPhase !== 'ReadyCheck' && config.autoAccept) autoAcceptMatch();
   if (s.connected && s.summoner?.puuid && s.summoner.puuid !== syncedFor) {
     syncedFor = s.summoner.puuid;
@@ -1784,6 +1845,7 @@ async function checkForNewPatch(force = false) {
       whyCache.clear();
       mainRoles.clear();
       tierLists.clear();
+      if (tft) tft.clear();
       coachCache.clear();
       cachesSince = Date.now();
       opggRoleRates = null;
@@ -1898,6 +1960,7 @@ app.whenReady().then(() => {
   personal = createPersonal(path.join(app.getPath('userData'), 'history'));
   session = createSession(path.join(app.getPath('userData'), 'history'));
   opgg = new OPGG(path.join(app.getPath('userData'), 'opgg'), (id) => advisorCtx?.champs?.[id]?.name || id);
+  tft = createTFT({ opgg, dd, lcu, dir: path.join(app.getPath('userData'), 'tft') });
   collector.on('progress', (s) => {
     send('stats:progress', s);
     if (s.done || s.error || s.matches % 20 === 0) {
