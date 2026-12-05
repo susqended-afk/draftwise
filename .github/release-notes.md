@@ -1,6 +1,11 @@
-# Teamfight Tactics
+# TFT: Clearer Comps
 
-## New in 0.45
+## New in 0.45.1
+- **What to start with.** Every comp opens with numbered steps: the champions to buy in stage 2, the components to take first, the first item to build and how to move it to your carry, who to add by level 7, and who finishes the board.
+- **Augments to look for.** Each comp lists augments that add to its traits or carries, give the items it builds, or help the way it levels, each with the reason. Chosen by what the augment does; Riot does not allow win rates.
+- **Bigger, cleaner boards.** Champions fill their hex slots and are much larger everywhere, items sit on a plate under the champion, and each comp is laid out as board, final items, start plan, roll plan and augments.
+
+## From 0.45
 - **TFT tab.** The current meta comps ranked by average placement, each with its final board, level 5 and level 7 boards, carries and their items, traits, and a level and roll plan. Refreshes every few hours and on every new patch.
 - **Level and roll plans.** Every comp is marked Slow roll, Fast 8 or Fast 9 with a step-by-step plan for when to level, when to roll and when to stop, plus a How to play page covering gold, rolling, items and positioning.
 - **Comp planner.** Click the champions and item components you have and the comps re-rank by fit, with which champions you still need and which carry items you can build right now.

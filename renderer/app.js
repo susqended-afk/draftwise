@@ -2285,6 +2285,16 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.45.1',
+    date: 'December 2026',
+    title: 'TFT: Clearer Comps',
+    changes: [
+      { type: 'new', text: '<b>What to start with:</b> every comp now opens with numbered steps: the champions to buy in stage 2, the components to take first, the first item to build and how to move it to your carry, who to add by level 7, and who finishes the board.' },
+      { type: 'new', text: '<b>Augments to look for:</b> each comp lists augments that add to its traits or carries, give the items it builds, or help the way it levels, each with the reason. Chosen by what the augment does; Riot does not allow win rates.' },
+      { type: 'improve', text: '<b>Bigger, cleaner boards:</b> champions fill their hex slots and are much larger everywhere, items sit on a plate under the champion instead of over the face, and each comp is laid out as board, final items, start plan, roll plan and augments.' },
+    ],
+  },
+  {
     version: '0.45.0',
     date: 'December 2026',
     title: 'Teamfight Tactics',

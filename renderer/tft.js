@@ -136,7 +136,8 @@ function styleSteps(d) {
 
 // ---- Comps ----
 function boardHtml(units) {
-  // 4 rows of 7; row 4 is the front line (drawn at the top, facing the enemy).
+  // 4 rows of 7; row 4 is the front line (drawn at the top, facing the enemy). Champions are cut
+  // to the same hexagon as the slot, with the cost colour as the rim.
   const at = {};
   for (const u of units) if (u.x != null) at[`${u.x},${u.y}`] = u;
   let out = '';
@@ -144,37 +145,115 @@ function boardHtml(units) {
     out += `<div class="t-row r${y}">`;
     for (let x = 1; x <= 7; x++) {
       const u = at[`${x},${y}`];
-      out += `<span class="t-hex">${u ? unitHtml(u.id, { stars: u.stars, items: u.items || [] }) : ''}</span>`;
+      if (!u) { out += '<span class="t-cell"><span class="t-hex"></span></span>'; continue; }
+      const c = champ(u.id);
+      out += `<span class="t-cell" title="${esc(c.name)}"><span class="t-hex full cost-${c.cost || 0}"><span class="t-hexin">${c.icon ? `<img src="${esc(c.icon)}" alt="" loading="lazy" />` : ''}<i>${esc(c.name.slice(0, 2))}</i></span></span>
+        ${u.stars > 1 ? `<span class="t-stars s${u.stars}">${'★'.repeat(u.stars)}</span>` : ''}
+        ${(u.items || []).length ? `<span class="t-items">${u.items.map((it) => itemHtml(it, 'xs')).join('')}</span>` : ''}
+        <span class="t-cellname">${esc(c.name)}</span></span>`;
     }
     out += '</div>';
   }
-  return `<div class="t-board"><span class="t-side">Front</span>${out}<span class="t-side">Back</span></div>`;
+  return `<div class="t-board"><span class="t-side">Front line (faces the enemy)</span>${out}<span class="t-side">Back line</span></div>`;
 }
+
+// Augments to look for with a comp, matched on what each augment does: it names one of the
+// comp's traits or carries, hands out an item or component the carries build, or helps the way
+// the comp levels. No win rates are involved (Riot does not allow apps to use them).
+function deckAugments(d) {
+  const word = (s) => new RegExp(`(^|[^a-z])${String(s).toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().replace(/ +/g, '[^a-z0-9]+')}([^a-z]|$)`);
+  const carries = d.units.filter((u) => u.items.length).sort((a, b) => (a.priority || 9) - (b.priority || 9));
+  const traits = d.traits.map((t) => ({ name: trait(t.id).name, main: t.style >= 2 })).filter((t) => t.name.length > 2);
+  const names = [...new Set(d.units.filter((u) => u.core || u.items.length).map((u) => champ(u.id).name))].filter((n) => n.length > 2);
+  const items = [...new Set(carries.flatMap((u) => u.items))];
+  const comps = [...new Set(items.flatMap((it) => item(it).recipe))];
+  const out = [];
+  for (const a of tftData.augments) {
+    const text = `${a.name} ${a.desc}`.toLowerCase().replace(/[’']/g, '');
+    let best = null;
+    const take = (score, group, why) => { if (!best || score > best.score) best = { score, group, why }; };
+    for (const t of traits) if (word(t.name).test(text)) take(t.main ? 9 : 6, 'comp', `Adds to ${t.name}, ${t.main ? 'one of this comp\'s main traits' : 'a trait this comp runs'}`);
+    for (const n of names) if (word(n).test(text)) take(8, 'comp', `Gives you ${n}, who this comp is built around`);
+    for (const it of items) if (word(item(it).name).test(text)) take(7, 'items', `Gives ${item(it).name}, one of the carry items`);
+    for (const c of comps) {
+      if (!word(item(c).name).test(text)) continue;
+      const makes = items.find((it) => item(it).recipe.includes(c));
+      take(4, 'items', `Gives ${item(c).name}, a part of ${item(makes).name}`);
+    }
+    if (d.style === 'slow' && /reroll|refresh|shop/.test(text)) take(5, 'style', 'More rerolls: this comp rolls every round to hit three-stars');
+    if (d.style !== 'slow' && /(^|[^a-z])(xp|experience|level up|levels?)([^a-z]|$)/.test(text)) take(5, 'style', `Faster levels: this comp wants level ${d.rollLevel || 8} early`);
+    if (d.style !== 'slow' && /interest|(gain|get) \d+ gold|gold (per|each|every)/.test(text)) take(3, 'style', 'More gold: this comp saves up and rolls once at a high level');
+    if (best) out.push({ ...a, ...best });
+  }
+  const tierRank = { prism: 0, gold: 1, silver: 2 };
+  const pick = (group, n) => out.filter((a) => a.group === group).sort((a, b) => b.score - a.score || (tierRank[a.tier] ?? 3) - (tierRank[b.tier] ?? 3) || a.name.localeCompare(b.name)).slice(0, n);
+  const groups = [['Made for this comp', pick('comp', 6)], ['Gives the items it builds', pick('items', 4)], [d.style === 'slow' ? 'Helps a slow roll' : 'Helps you level and save', pick('style', 4)]].filter(([, l]) => l.length);
+  if (!groups.length) return '';
+  const cardHtml = (a) => `<div class="t-augpick ${esc(a.tier)}">${a.icon ? `<img src="${esc(a.icon)}" alt="" loading="lazy" />` : '<i></i>'}<div><b>${esc(a.name)}<span>${a.tier === 'prism' ? 'Prismatic' : esc(a.tier)}</span></b><em>${esc(a.why)}.</em><p>${esc(a.desc)}</p></div></div>`;
+  return `<div class="t-augrow"><h5>Augments to look for</h5><p class="t-muted">Chosen by what each augment does for this comp. Riot does not let apps show augment win rates, so there is no ranking by results here.</p>${groups.map(([name, list]) => `<h6>${name}</h6><div class="t-augpicks">${list.map(cardHtml).join('')}</div>`).join('')}</div>`;
+}
+
+// What to open with for a comp: the champions to buy in stage 2, the components to take first and
+// the first item to make, then who to add at each level. All from the comp's own boards and items.
+function startPlan(d) {
+  const has = (b, id) => !!b && b.units.some((u) => u.id === id);
+  const finalIds = new Set(d.units.map((u) => u.id));
+  const byCost = (ids) => [...ids].sort((x, y) => champ(x).cost - champ(y).cost);
+  const early = d.early ? byCost(d.early.units.map((u) => u.id)) : [];
+  const mid = d.middle ? byCost(d.middle.units.map((u) => u.id).filter((id) => !has(d.early, id))) : [];
+  const late = byCost(d.units.map((u) => u.id).filter((id) => !has(d.middle, id) && !has(d.early, id)));
+  const placeholders = [...new Set([...(d.early ? d.early.units : []), ...(d.middle ? d.middle.units : [])].map((u) => u.id))].filter((id) => !finalIds.has(id));
+  const carries = d.units.filter((u) => u.items.length).sort((a, b) => (a.priority || 9) - (b.priority || 9));
+  // Components, most needed first: the main carry's items count double.
+  const need = {};
+  carries.forEach((u, i) => u.items.forEach((it) => item(it).recipe.forEach((c) => { need[c] = (need[c] || 0) + (i === 0 ? 2 : 1); })));
+  const comps = Object.entries(need).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const first = carries[0] ? carries[0].items.find((it) => item(it).recipe.length === 2) : null;
+  const faces = (ids, mark) => ids.map((id) => `<span class="t-pickunit ${mark && !finalIds.has(id) ? 'temp' : ''}">${unitHtml(id)}<small>${esc(champ(id).name)}</small></span>`).join('');
+  const steps = [];
+  if (early.length) {
+    const keep = early.filter((id) => finalIds.has(id));
+    steps.push(['Buy first', `<div class="t-pickrow">${faces(early, true)}</div><p>Your stage 2 board, up to level ${d.early.level}. ${keep.length ? `${keep.map((id) => esc(champ(id).name)).join(', ')} ${keep.length > 1 ? 'stay' : 'stays'} in the final comp, so keep every copy.` : 'None of these stay to the end: they are here because they win early fights.'}${placeholders.length ? ' The dimmed ones are placeholders you sell later.' : ''}</p>`]);
+  }
+  if (comps.length) {
+    steps.push(['Take first', `<div class="t-pickrow">${comps.slice(0, 3).map((id) => `<span class="t-pickunit">${itemHtml(id, 'lg')}<small>${esc(item(id).name)}</small></span>`).join('')}</div><p>The components this comp uses most. Pick these from the first carousel and early drops.</p>`]);
+  }
+  if (first && carries[0]) {
+    const rec = item(first).recipe;
+    steps.push(['Build first', `<div class="t-pickrow"><span class="t-recipe">${itemHtml(rec[0], 'lg')}<em>+</em>${itemHtml(rec[1], 'lg')}<em>=</em>${itemHtml(first, 'lg')}<b>${esc(item(first).name)}</b></span></div><p>Make it as soon as you have both parts and put it on whoever is fighting best. When you find ${esc(champ(carries[0].id).name)}, sell the holder to get the item back and move it over.</p>`]);
+  }
+  if (mid.length) steps.push([`Add by level ${d.middle.level}`, `<div class="t-pickrow">${faces(mid, true)}</div>`]);
+  if (late.length) steps.push(['Finish with', `<div class="t-pickrow">${faces(late, false)}</div><p>${carries.length ? `${carries.map((u) => esc(champ(u.id).name)).join(' and ')} ${carries.length > 1 ? 'hold' : 'holds'} the items, so two-star ${carries.length > 1 ? 'them' : 'that champion'} first.` : ''}</p>`]);
+  return steps.length ? `<h5>What to start with</h5><ol class="t-start">${steps.map(([k, v], i) => `<li><span class="t-num">${i + 1}</span><div><b>${k}</b>${v}</div></li>`).join('')}</ol>` : '';
+}
+
 function deckDetail(d) {
   const stages = [['final', 'Final board'], d.early && ['early', `Level ${d.early.level}`], d.middle && ['middle', `Level ${d.middle.level}`]].filter(Boolean);
   const st = stages.some(([k]) => k === tftStage) ? tftStage : 'final';
   const b = st === 'final' ? d : d[st];
   const carries = d.units.filter((u) => u.items.length).sort((a, x) => (a.priority || 9) - (x.priority || 9));
   const steps = styleSteps(d);
-  const plan = [
-    d.early ? `<li><b>Early board (level ${d.early.level}):</b> ${d.early.units.map((u) => esc(champ(u.id).name)).join(', ')}${d.early.winRate != null ? `. Wins ${tPct(d.early.winRate)} of its early fights` : ''}.</li>` : '',
-    d.middle ? `<li><b>Mid game (level ${d.middle.level}):</b> ${d.middle.units.map((u) => esc(champ(u.id).name)).join(', ')}.</li>` : '',
-    carries.length ? `<li><b>Items go on</b> ${carries.map((u) => esc(champ(u.id).name)).join(', then ')}. Finish the first carry before starting the next.</li>` : '',
-  ].join('');
+  const ROLE = ['Main carry', 'Second item holder', 'Third item holder'];
+  const carryCards = carries.map((u, i) => `<div class="t-carrycard">
+      ${unitHtml(u.id, { stars: u.stars, size: 'lg' })}
+      <div class="t-carrybody"><span class="t-role">${ROLE[i] || 'Item holder'}</span><b>${esc(champ(u.id).name)}</b>
+        <div class="t-bis">${u.items.map((it) => `<span class="t-bisitem">${itemHtml(it, 'lg')}<small>${esc(item(it).name)}</small>${item(it).recipe.length === 2 ? `<span class="t-bisrec">${item(it).recipe.map((c) => itemHtml(c, 'xs')).join('<em>+</em>')}</span>` : ''}</span>`).join('')}</div>
+      </div></div>`).join('');
   return `<div class="t-detail">
-    <div class="t-detail-main">
-      <div class="seg t-stages">${stages.map(([k, n]) => `<button class="seg-btn ${st === k ? 'active' : ''}" data-tft-stage="${k}">${n}</button>`).join('')}</div>
-      ${boardHtml(b.units)}
-      <div class="t-traits">${(b.traits || []).map(traitHtml).join('')}</div>
+    <div class="t-detail-top">
+      <div class="t-boardwrap">
+        <div class="t-boardhead"><div class="seg t-stages">${stages.map(([k, n]) => `<button class="seg-btn ${st === k ? 'active' : ''}" data-tft-stage="${k}">${n}</button>`).join('')}</div><div class="t-traits">${(b.traits || []).map(traitHtml).join('')}</div></div>
+        ${boardHtml(b.units)}
+      </div>
+      <div class="t-itemscol"><h5>Final items</h5>${carryCards || '<p class="t-muted">No item data for this comp yet.</p>'}</div>
     </div>
-    <div class="t-detail-side">
-      <h5>Carries and items</h5>
-      ${carries.map((u) => `<div class="t-carry">${unitHtml(u.id, { stars: u.stars })}<div><b>${esc(champ(u.id).name)}</b><div class="t-itemrow">${u.items.map((it) => `${itemHtml(it)}<span>${esc(item(it).name)}</span>`).join('')}</div></div></div>`).join('') || '<p class="t-muted">No item data for this comp yet.</p>'}
-      ${steps.length ? `<h5>Level and roll plan: ${esc(STYLE_NAME(d))}</h5><ol class="t-steps">${steps.map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ol>` : ''}
-      <h5>Boards and items</h5>
-      <ul class="t-plan">${plan}</ul>
-      <div class="t-actions"><button class="btn ${tftData.pin === d.id ? '' : 'btn-accent'}" data-tft-pin="${tftData.pin === d.id ? '' : esc(d.id)}">${tftData.pin === d.id ? 'Unpin from overlay' : 'Pin to in-game overlay'}</button><button class="btn" data-tft-plan-for="${esc(d.id)}">Open in planner</button></div>
+    <div class="t-detail-bottom">
+      <div>${startPlan(d)}</div>
+      <div>${steps.length ? `<h5>Level and roll plan · ${esc(STYLE_NAME(d))}</h5><ol class="t-steps">${steps.map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ol>` : ''}
+        <div class="t-actions"><button class="btn ${tftData.pin === d.id ? '' : 'btn-accent'}" data-tft-pin="${tftData.pin === d.id ? '' : esc(d.id)}">${tftData.pin === d.id ? 'Unpin from overlay' : 'Pin to in-game overlay'}</button><button class="btn" data-tft-plan-for="${esc(d.id)}">Open in planner</button></div>
+      </div>
     </div>
+    ${deckAugments(d)}
   </div>`;
 }
 function deckRow(d, extra = '') {
@@ -183,7 +262,7 @@ function deckRow(d, extra = '') {
     <button class="t-deck-head" data-tft-deck="${esc(d.id)}">
       <span class="t-tier tier-${esc(d.tier || 'x')}">${esc(d.tier || '–')}</span>
       <span class="t-name"><b>${esc(d.name)}${STYLE_NAME(d) ? `<em class="t-style ${esc(d.style)}">${esc(STYLE_NAME(d))}</em>` : ''}</b><span class="t-traits small">${d.traits.slice(0, 4).map(traitHtml).join('')}</span></span>
-      <span class="t-units">${d.units.slice().sort((a, b) => champ(a.id).cost - champ(b.id).cost).map((u) => unitHtml(u.id, { stars: u.stars, size: 'sm', on: u.core })).join('')}</span>
+      <span class="t-units">${d.units.slice().sort((a, b) => champ(a.id).cost - champ(b.id).cost).map((u) => unitHtml(u.id, { stars: u.stars, size: 'sm', items: u.items })).join('')}</span>
       <span class="t-stat"><b>${tPlace(d.avgPlacement)}</b><small>avg place</small></span>
       <span class="t-stat"><b>${tPct(d.top4Rate)}</b><small>top 4</small></span>
       <span class="t-stat"><b>${tPct(d.winRate)}</b><small>1st</small></span>
@@ -428,7 +507,7 @@ document.addEventListener('input', (e) => {
 });
 // A picture that fails to load falls back to the champion's or item's initials.
 document.addEventListener('error', (e) => {
-  if (e.target.tagName === 'IMG' && e.target.closest('.t-unit, .t-item, .t-trait, .t-aug')) e.target.remove();
+  if (e.target.tagName === 'IMG' && e.target.closest('.t-unit, .t-item, .t-trait, .t-aug, .t-augpick, .t-hexin')) e.target.remove();
 }, true);
 api.onTftPin((id) => { if (tftData) { tftData.pin = id; if (currentView === 'tft') drawTft(); } });
 api.onTftGame((on) => { if (tftData) { tftData.inGame = on; if (currentView === 'tft') drawTft(); } });
