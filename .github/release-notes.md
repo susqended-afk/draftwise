@@ -1,6 +1,11 @@
-# TFT: Where Everyone Stands
+# TFT: Comp Guides
 
-## New in 0.45.5
+## New in 0.46
+- **Every comp is now a full guide page** with the same layout: general info with the board, when to make it and how to play it, a levelling guide (level, stage and gold in one strip), an early game plan and a mid game plan each with their own board and tips, and your board at every level.
+- **Right-hand column.** Carousel priority, recommended augments and carry items with recipes sit beside the guide.
+- **Copy team code.** Copies the comp so you can paste it into the in-game Team Planner.
+
+## From 0.45.5
 - **Positions for every comp.** Comps that OP.GG publishes without a board layout now get suggested positions, worked out from where each champion stands in other comps, whether its items are defensive, and whether it is melee or ranged. Suggested boards are marked as such.
 - **Front, mid and back are labelled** on every board, and the same positions are written out under it.
 

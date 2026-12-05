@@ -2286,6 +2286,16 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.46.0',
+    date: 'December 2026',
+    title: 'TFT: Comp Guides',
+    changes: [
+      { type: 'new', text: '<b>Every comp is now a full guide page</b> with the same layout: general info with the board, when to make it and how to play it, a levelling guide (level, stage and gold in one strip), an early game plan and a mid game plan each with their own board and tips, and your board at every level.' },
+      { type: 'new', text: '<b>Right-hand column:</b> carousel priority, recommended augments and carry items with recipes sit beside the guide instead of below it.' },
+      { type: 'new', text: '<b>Copy team code:</b> copies the comp so you can paste it into the in-game Team Planner.' },
+    ],
+  },
+  {
     version: '0.45.5',
     date: 'December 2026',
     title: 'TFT: Where Everyone Stands',

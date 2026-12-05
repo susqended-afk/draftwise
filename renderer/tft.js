@@ -138,7 +138,7 @@ function styleSteps(d) {
 }
 
 // ---- Comps ----
-function boardHtml(units, suggested) {
+function boardHtml(units, suggested, compact) {
   // 4 rows of 7. Row 4 is the front line (drawn at the top, next to the enemy), row 1 the back.
   // Champions are cut to the same hexagon as the slot, with the cost colour as the rim.
   const at = {};
@@ -161,6 +161,7 @@ function boardHtml(units, suggested) {
     const list = units.filter((u) => u.y === y).sort((p, q) => p.x - q.x).map((u) => esc(champ(u.id).name));
     return list.length ? `<li><b>${ROWS[y]} row</b><span>${list.join(', ')}</span></li>` : '';
   }).join('');
+  if (compact) return `<div class="t-board">${out}</div>${suggested ? '<p class="t-muted t-foot">Suggested positions.</p>' : ''}`;
   return `<div class="t-board"><span class="t-side">Enemy side</span>${out}<span class="t-side">Your side</span></div>
     <ul class="t-where">${where}</ul>
     ${suggested ? '<p class="t-muted t-foot">Suggested positions. OP.GG has no layout for this board, so each champion is placed by where it stands in other comps, its items, and whether it is melee or ranged. Move your carry away from enemy assassins and hooks.</p>' : ''}`;
@@ -199,7 +200,7 @@ function deckAugments(d) {
   const groups = [['Made for this comp', pick('comp', 6)], ['Gives the items it builds', pick('items', 4)], [d.style === 'slow' ? 'Helps a slow roll' : 'Helps you level and save', pick('style', 4)]].filter(([, l]) => l.length);
   if (!groups.length) return '';
   const cardHtml = (a) => `<div class="t-augpick ${esc(a.tier)}">${a.icon ? `<img src="${esc(a.icon)}" alt="" loading="lazy" />` : '<i></i>'}<div><b>${esc(a.name)}<span>${a.tier === 'prism' ? 'Prismatic' : esc(a.tier)}</span></b><em>${esc(a.why)}.</em><p>${esc(a.desc)}</p></div></div>`;
-  return `<div class="t-augrow"><h5>Augments to look for</h5><p class="t-muted">Chosen by what each augment does for this comp. Riot does not let apps show augment win rates, so there is no ranking by results here.</p>${groups.map(([name, list]) => `<h6>${name}</h6><div class="t-augpicks">${list.map(cardHtml).join('')}</div>`).join('')}</div>`;
+  return `<h5>Recommended augments</h5><p class="t-muted t-augnote">Matched on what each augment does for this comp. Riot does not allow augment win rates.</p><div class="t-augrow">${groups.map(([name, list]) => `<h6>${name}</h6><div class="t-augpicks">${list.map(cardHtml).join('')}</div>`).join('')}</div>`;
 }
 
 // The board at every level, from level 1 to the comp's last level. OP.GG gives the boards players
@@ -267,14 +268,14 @@ function levelPathHtml(d) {
   const rows = levelPath(d);
   if (rows.length < 3) return '';
   const carry = new Set(d.units.filter((u) => u.items.length).map((u) => u.id));
-  return `<div class="t-levels"><h5>Your board at every level</h5>
+  return `<section class="t-card t-levels"><h5>Your board at every level</h5>
     <p class="t-muted">Read it top to bottom as the game goes on. Green ring: buy and add this champion at that level. The roll level is where this comp spends its gold.</p>
     <div class="t-lvlist">${rows.map((r) => `<div class="t-lv ${d.rollLevel === r.level ? 'roll' : ''}">
       <div class="t-lvhead"><b>Level ${r.level}</b><small>${esc(levelWhen(d, r.level))}</small>${levelGold(d, r.level) ? `<small class="gold">${esc(levelGold(d, r.level))}</small>` : ''}${d.rollLevel === r.level ? `<em>${d.style === 'slow' ? 'Slow roll here' : 'Roll here'}</em>` : ''}</div>
       <div class="t-lvunits">${r.units.map((id) => `<span class="t-lvunit ${r.added.includes(id) && r.level > 1 ? 'new' : ''}">${unitHtml(id, { size: 'sm' })}<small>${esc(champ(id).name)}</small>${carry.has(id) ? '<i>items</i>' : ''}</span>`).join('')}</div>
       <div class="t-lvnote">${r.removed.length ? `<span class="out">Sell ${r.removed.map((id) => esc(champ(id).name)).join(', ')}</span>` : ''}${r.added.length && r.level > 1 ? `<span class="in">Add ${r.added.map((id) => esc(champ(id).name)).join(', ')}</span>` : ''}</div>
     </div>`).join('')}</div>
-    <p class="t-muted t-foot">${rows.filter((x) => x.exact).length > 1 ? `Levels ${rows.filter((x) => x.exact).map((x) => x.level).join(', ')} are the boards players run most at that level (OP.GG). The levels between are filled in from those boards.` : 'OP.GG has no early or mid-game boards for this comp yet, so the levels below the final board are filled in from it, cheapest champions first.'}${d.rollGuess ? ' The roll level is worked out from the board (three-star champions mean a slow roll).' : ''}</p></div>`;
+    <p class="t-muted t-foot">${rows.filter((x) => x.exact).length > 1 ? `Levels ${rows.filter((x) => x.exact).map((x) => x.level).join(', ')} are the boards players run most at that level (OP.GG). The levels between are filled in from those boards.` : 'OP.GG has no early or mid-game boards for this comp yet, so the levels below the final board are filled in from it, cheapest champions first.'}${d.rollGuess ? ' The roll level is worked out from the board (three-star champions mean a slow roll).' : ''}</p></section>`;
 }
 
 // What to open with for a comp: the champions to buy in stage 2, the components to take first and
@@ -311,34 +312,85 @@ function startPlan(d) {
   return steps.length ? `<h5>Game plan</h5><ol class="t-start">${steps.map(([k, v], i) => `<li><span class="t-num">${i + 1}</span><div><b>${k}</b>${v}</div></li>`).join('')}</ol>` : '';
 }
 
+// One comp, laid out as a guide: general info with the board on the left (then levelling, early
+// and mid game plans, every level), and carousel order, team code, augments and carry items on
+// the right. Every comp uses this same layout.
+function stagePlan(d, key) {
+  const b = d[key];
+  if (!b) return '';
+  const finalIds = new Set(d.units.map((u) => u.id));
+  const carries = d.units.filter((u) => u.items.length).sort((x, y) => (x.priority || 9) - (y.priority || 9));
+  const first = carries[0] ? carries[0].items.find((it) => item(it).recipe.length === 2) : null;
+  const names = (ids) => ids.map((id) => champ(id).name).join(', ');
+  const ids = b.units.map((u) => u.id).sort((x, y) => champ(x).cost - champ(y).cost);
+  const keep = ids.filter((id) => finalIds.has(id));
+  const temp = ids.filter((id) => !finalIds.has(id));
+  const tips = [];
+  if (key === 'early') {
+    tips.push(`Field these ${ids.length} champions by level ${b.level}${b.winRate != null ? `. This board wins ${tPct(b.winRate)} of its early fights` : ''}.`);
+    if (keep.length) tips.push(`${names(keep)} ${keep.length > 1 ? 'stay' : 'stays'} in the final comp: keep every copy you see.`);
+    if (temp.length) tips.push(`${names(temp)} ${temp.length > 1 ? 'are' : 'is'} only here to win early rounds. Sell ${temp.length > 1 ? 'them' : 'it'} when the real champions arrive.`);
+    tips.push('Level to 4 at stage 2-1 if your board is already upgraded; otherwise save the gold.');
+    if (first) tips.push(`Build ${item(first).name} as soon as you have both parts and put it on your strongest champion.`);
+  } else {
+    const added = d.early ? ids.filter((id) => !d.early.units.some((u) => u.id === id)) : [];
+    tips.push(d.style === 'slow' && d.rollLevel <= 6 ? `Go level ${d.rollLevel} at stage 3-2 and start slow rolling: spend only the gold above 50.` : 'Level to 6 at stage 3-2 and keep building towards 50 gold.');
+    if (added.length) tips.push(`Add ${names(added)} as you level.`);
+    tips.push(d.style === 'slow' && d.rollLevel === 7 ? 'Go level 7 at stage 3-5 or 4-1 and slow roll there for your three-stars.' : d.style === 'slow' ? 'Keep rolling above 50 until your carries are three-star, then level.' : `Play your strongest board until level ${d.rollLevel || 8}. If you find ${carries[0] ? champ(carries[0].id).name : 'your carry'} early, put the items on straight away.`);
+    if (temp.length) tips.push(`${names(temp)} ${temp.length > 1 ? 'are' : 'is'} still a placeholder at this point.`);
+  }
+  return `<section class="t-card"><h5>${key === 'early' ? 'Early game plan' : 'Mid game plan'}<em>Level ${b.level}</em></h5>
+    <div class="t-stage"><div class="t-stagetraits">${(b.traits || []).slice(0, 6).map(traitHtml).join('')}</div>
+      <div class="t-stagemain"><div class="t-corerow">${ids.map((id) => `<span class="t-coreunit ${finalIds.has(id) ? '' : 'temp'}">${unitHtml(id)}<small>${esc(champ(id).name)}</small></span>`).join('')}</div>
+        <div class="t-stagesplit"><div class="t-mini">${boardHtml(b.units, b.suggested, true)}</div><ul class="t-plan">${tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div></div></div></section>`;
+}
 function deckDetail(d) {
-  const stages = [['final', 'Final board'], d.early && ['early', `Level ${d.early.level}`], d.middle && ['middle', `Level ${d.middle.level}`]].filter(Boolean);
-  const st = stages.some(([k]) => k === tftStage) ? tftStage : 'final';
-  const b = st === 'final' ? d : d[st];
   const carries = d.units.filter((u) => u.items.length).sort((a, x) => (a.priority || 9) - (x.priority || 9));
+  const mains = d.traits.filter((t) => t.style >= 2).slice(0, 2).map((t) => trait(t.id).name);
+  const summary = `In this comp you play around ${mains.length ? mains.join(' and ') : 'the champions below'}. ${carries.length ? `${carries.slice(0, 3).map((u) => champ(u.id).name).join(', ').replace(/, ([^,]*)$/, ' and $1')} ${carries.length > 1 ? 'hold' : 'holds'} the items${carries.length ? `, with ${champ(carries[0].id).name} as the main carry` : ''}.` : ''}`;
   const steps = styleSteps(d);
+  const when = whenToMake(d);
+  const core = d.units.slice().sort((a, b) => (a.priority || 9) - (b.priority || 9) || champ(b.id).cost - champ(a.id).cost);
+
+  // Levelling guide: level, stage and gold, left to right.
+  const last = Math.max(d.units.length, (d.rollLevel || 8) + 1, 8);
+  const levels = [];
+  for (let l = 4; l <= Math.min(10, last); l++) levels.push(l);
+  const levelling = `<section class="t-card"><h5>Levelling guide</h5><div class="t-lvstrip">${levels.map((l, i) => `${i ? '<em>›</em>' : ''}<div class="t-lvstep ${d.rollLevel === l ? 'roll' : ''}"><b>${l}</b><span>${esc((/\d-\d/.test(levelWhen(d, l)) ? levelWhen(d, l).replace('Stage ', '') : levelWhen(d, l)) || '–')}</span><small>${esc(levelGold(d, l))}</small>${d.rollLevel === l ? `<i>${d.style === 'slow' ? 'Slow roll for carries' : 'Roll for carries'}</i>` : ''}</div>`).join('')}</div>
+    ${d.rollGuess ? '<p class="t-muted t-foot">OP.GG gives no roll level for this comp; this one is worked out from the board.</p>' : ''}</section>`;
+
+  const augs = deckAugments(d);
   const ROLE = ['Main carry', 'Second item holder', 'Third item holder'];
   const carryCards = carries.map((u, i) => `<div class="t-carrycard">
       ${unitHtml(u.id, { stars: u.stars, size: 'lg' })}
       <div class="t-carrybody"><span class="t-role">${ROLE[i] || 'Item holder'}</span><b>${esc(champ(u.id).name)}</b>
         <div class="t-bis">${u.items.map((it) => `<span class="t-bisitem">${itemHtml(it, 'lg')}<small>${esc(item(it).name)}</small>${item(it).recipe.length === 2 ? `<span class="t-bisrec">${item(it).recipe.map((c) => itemHtml(c, 'xs')).join('<em>+</em>')}</span>` : ''}</span>`).join('')}</div>
       </div></div>`).join('');
-  return `<div class="t-detail">
-    <div class="t-detail-top">
-      <div class="t-boardwrap">
-        <div class="t-boardhead"><div class="seg t-stages">${stages.map(([k, n]) => `<button class="seg-btn ${st === k ? 'active' : ''}" data-tft-stage="${k}">${n}</button>`).join('')}</div><div class="t-traits">${(b.traits || []).map(traitHtml).join('')}</div></div>
-        ${boardHtml(b.units, b.suggested)}
-      </div>
-      <div class="t-itemscol"><h5>Final items</h5>${carryCards || '<p class="t-muted">No item data for this comp yet.</p>'}</div>
+  const need = {};
+  carries.forEach((u, i) => u.items.forEach((it) => item(it).recipe.forEach((c) => { need[c] = (need[c] || 0) + (i === 0 ? 2 : 1); })));
+  const carousel = Object.entries(need).sort((x, y) => y[1] - x[1]).map(([id]) => id).slice(0, 5);
+
+  return `<div class="t-guidegrid">
+    <div class="t-gcol">
+      <section class="t-card"><h5>General info</h5>
+        <p class="t-summary">${esc(summary)}</p>
+        ${boardHtml(d.units, d.suggested)}
+        ${when.length ? `<h6>When to make</h6><ul class="t-plan">${when.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <h6>How to play${STYLE_NAME(d) ? `<em class="t-style ${esc(d.style)}">${esc(STYLE_NAME(d))}</em>` : ''}</h6>
+        ${steps.length ? `<ol class="t-steps">${steps.map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ol>` : ''}
+        <div class="t-corerow">${core.map((u) => `<span class="t-coreunit">${unitHtml(u.id, { stars: u.stars, items: u.items })}<small>${esc(champ(u.id).name)}</small></span>`).join('')}</div>
+      </section>
+      ${levelling}
+      ${stagePlan(d, 'early')}
+      ${stagePlan(d, 'middle')}
+      ${levelPathHtml(d)}
     </div>
-    ${levelPathHtml(d)}
-    <div class="t-detail-bottom">
-      <div>${whenToMake(d).length ? `<h5>When to play this comp</h5><ul class="t-plan">${whenToMake(d).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${startPlan(d)}</div>
-      <div>${steps.length ? `<h5>Level and roll plan · ${esc(STYLE_NAME(d))}</h5><ol class="t-steps">${steps.map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ol>` : ''}
-        <div class="t-actions"><button class="btn ${tftData.pin === d.id ? '' : 'btn-accent'}" data-tft-pin="${tftData.pin === d.id ? '' : esc(d.id)}">${tftData.pin === d.id ? 'Unpin from overlay' : 'Pin to in-game overlay'}</button><button class="btn" data-tft-plan-for="${esc(d.id)}">Open in planner</button></div>
-      </div>
+    <div class="t-gcol">
+      <div class="t-actions"><button class="btn ${tftData.pin === d.id ? '' : 'btn-accent'}" data-tft-pin="${tftData.pin === d.id ? '' : esc(d.id)}">${tftData.pin === d.id ? 'Unpin from overlay' : 'Pin to in-game overlay'}</button>${d.teamCode ? `<button class="btn" data-tft-code="${esc(d.teamCode)}">Copy team code</button>` : ''}<button class="btn" data-tft-plan-for="${esc(d.id)}">Open in planner</button></div>
+      ${carousel.length ? `<section class="t-card"><h5>Carousel priority</h5><div class="t-pickrow t-carousel">${carousel.map((id, i) => `${i ? '<em>›</em>' : ''}<span class="t-pickunit">${itemHtml(id, 'lg')}<small>${esc(item(id).name)}</small></span>`).join('')}</div></section>` : ''}
+      ${augs ? `<section class="t-card">${augs}</section>` : ''}
+      <section class="t-card"><h5>Carry items</h5>${carryCards || '<p class="t-muted">No item data for this comp yet.</p>'}</section>
     </div>
-    ${deckAugments(d)}
   </div>`;
 }
 function deckRow(d, extra = '') {
@@ -554,6 +606,7 @@ document.addEventListener('click', async (e) => {
   if ((el = t('[data-tft-tab]'))) { tftTab = el.dataset.tftTab; tftOpenDeck = null; tftSel = { kind: null, id: null, data: null }; drawTft(); }
   else if ((el = t('[data-tft-stage]'))) { tftStage = el.dataset.tftStage; drawTft(); }
   else if ((el = t('[data-tft-pin]'))) { tftData.pin = await api.tftPin(el.dataset.tftPin); drawTft(); }
+  else if ((el = t('[data-tft-code]'))) { try { await navigator.clipboard.writeText(el.dataset.tftCode); el.textContent = 'Copied. Paste it in the in-game Team Planner'; } catch { el.textContent = 'Could not copy'; } }
   else if ((el = t('[data-tft-preview]'))) { tftState = await api.tftPreview(!tftState.preview); drawTft(); }
   else if ((el = t('[data-tft-plan-for]'))) {
     const deck = tftData.decks.find((x) => x.id === el.dataset.tftPlanFor);
