@@ -1613,6 +1613,7 @@ $('#previewBtn2').addEventListener('click', startPreview);
 // ================= League client events =================
 function renderStatusPill() {
   const pill = $('#clientPill');
+  pill.title = status.connected ? '' : `DraftWise looks for the League client on this PC every few seconds.${status.lastError ? ` Last problem: ${status.lastError}` : ''}`;
   setDot(pill.querySelector('.dot'), status.connected ? 'good' : '');
   pill.lastElementChild.textContent = status.connected
     ? `Connected${status.phase && status.phase !== 'None' ? ' · ' + ({ ChampSelect: 'Champion select', InProgress: 'In game', Matchmaking: 'In queue', ReadyCheck: 'Match found', Lobby: 'Lobby' }[status.phase] || status.phase) : ''}`
@@ -2284,6 +2285,16 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.45.4',
+    date: 'December 2026',
+    title: 'Stays Connected In Game',
+    changes: [
+      { type: 'fix', text: '<b>"League not running" during a game:</b> the League client answers slowly while a game is running, and DraftWise treated one slow answer as the client being closed. It now only disconnects when the client has really gone.' },
+      { type: 'fix', text: '<b>TFT games are recognised from the game itself</b> every few seconds, so the TFT status and overlay work even if the client is slow or closed during the game.' },
+      { type: 'improve', text: 'Hover the status pill while it says "League not running" to see the last connection problem.' },
+    ],
+  },
   {
     version: '0.45.3',
     date: 'December 2026',

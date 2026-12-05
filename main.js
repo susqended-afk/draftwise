@@ -1324,6 +1324,21 @@ let tftLive = false; // the running game reports itself as TFT
 let tftPreview = false;
 const tftActive = () => tftGame || tftPreview;
 const tftState = () => ({ inGame: tftGame, queue: tftQueue, preview: tftPreview, phase: lcu.phase });
+// Ask the running game itself what mode it is (its local data service on port 2999). Works even
+// when the League client is slow to answer or closed during the game.
+function gameModeNow() {
+  return new Promise((resolve) => {
+    const req = require('https').get({ host: '127.0.0.1', port: 2999, path: '/liveclientdata/gamestats', rejectUnauthorized: false, timeout: 2500 }, (res) => {
+      let raw = '';
+      res.on('data', (c) => (raw += c));
+      res.on('end', () => {
+        try { resolve(String(JSON.parse(raw).gameMode || '')); } catch { resolve(''); }
+      });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(''));
+  });
+}
 let tftChecking = false;
 async function refreshTftGame() {
   if (tftChecking) return;
@@ -1339,6 +1354,9 @@ async function refreshTftGame() {
   } finally {
     tftChecking = false;
   }
+  const mode = await gameModeNow().catch(() => '');
+  if (mode) tftLive = mode === 'TFT';
+  else if (!live.active) tftLive = false;
   if (tftLive) queue = true;
   const game = tftLive || (queue && ['GameStart', 'InProgress', 'Reconnect'].includes(lcu.phase));
   if (game !== tftGame || queue !== tftQueue) {

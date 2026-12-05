@@ -1,6 +1,11 @@
-# TFT: Board Fix & Game Plans
+# Stays Connected In Game
 
-## New in 0.45.3
+## New in 0.45.4
+- **Fixed "League not running" during a game.** The League client answers slowly while a game is running, and DraftWise treated one slow answer as the client being closed. It now only disconnects when the client has really gone.
+- **TFT games are recognised from the game itself** every few seconds, so the TFT status and overlay work even if the client is slow or closed during the game.
+- Hover the status pill while it says "League not running" to see the last connection problem.
+
+## From 0.45.3
 - **Fixed empty boards.** Some comps have no published positions, and their board showed as an empty grid. Those comps now show their full lineup with pictures and items instead.
 - **Fixed missing roll plans.** Comps where OP.GG gives no roll level now get one worked out from the board, so every comp has a level and roll plan.
 - **When to play this comp.** A short checklist per comp: the opening champions, the components, and the gold or health you need for it.

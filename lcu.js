@@ -59,6 +59,8 @@ class LCU extends EventEmitter {
     this.lastSession = '';
     this.timer = null;
     this.lastProcessCheck = 0;
+    this.misses = 0; // requests in a row that got no answer
+    this.lastError = '';
   }
 
   get connected() {
@@ -140,11 +142,13 @@ class LCU extends EventEmitter {
       this.creds = creds;
       try {
         this.summoner = await this.get('/lol-summoner/v1/current-summoner');
-      } catch {
+      } catch (err) {
         // Client is still starting up (or the lockfile was stale). Try again next tick.
+        this.lastError = `sign-in check: ${String(err.code || err.message || err)}`;
         this.creds = null;
         return;
       }
+      this.misses = 0;
       this.emitStatus();
     }
 
@@ -153,9 +157,15 @@ class LCU extends EventEmitter {
       phase = await this.get('/lol-gameflow/v1/gameflow-phase');
     } catch (err) {
       if (err.status) return; // client answered with an error; keep the connection
-      this.disconnect();
+      // No answer. A closed client refuses the connection straight away; a busy one (it slows
+      // right down while a game is running, TFT especially) just times out now and then. Only a
+      // refusal, or several misses in a row, counts as the client being gone.
+      this.lastError = String(err.code || err.message || err);
+      this.misses++;
+      if (err.code === 'ECONNREFUSED' ? this.misses >= 2 : this.misses >= 8) this.disconnect();
       return;
     }
+    this.misses = 0;
     if (phase !== this.phase) {
       this.phase = phase;
       if (phase !== 'ChampSelect') this.emitSession(null);
@@ -185,7 +195,7 @@ class LCU extends EventEmitter {
   }
 
   emitStatus() {
-    this.emit('status', { connected: this.connected, phase: this.phase, summoner: this.summoner });
+    this.emit('status', { connected: this.connected, phase: this.phase, summoner: this.summoner, lastError: this.lastError });
   }
 
   // ---- Features ----
