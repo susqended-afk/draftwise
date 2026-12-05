@@ -350,3 +350,14 @@
 .t-carousel { align-items: center; }
 .t-carousel em { font-style: normal; font-size: 20px; color: var(--dim); margin: 0 -2px 18px; }
 .t-plan { margin-bottom: 6px; }
+
+/* Row names beside the board, and the same positions in words */
+.t-board { align-items: stretch; }
+.t-rowline { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; }
+.t-rowname { font: 700 12.5px var(--font); color: var(--muted); margin-bottom: calc(var(--hh) * -.17); }
+.t-rowline .t-row { justify-content: flex-start; }
+.t-board .t-side { text-align: left; padding-left: 74px; }
+.t-where { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
+.t-where li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
+.t-where b { color: var(--text); }
+.t-where span { color: var(--text-2); }

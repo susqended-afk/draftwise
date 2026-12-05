@@ -1,6 +1,10 @@
-# Stays Connected In Game
+# TFT: Where Everyone Stands
 
-## New in 0.45.4
+## New in 0.45.5
+- **Positions for every comp.** Comps that OP.GG publishes without a board layout now get suggested positions, worked out from where each champion stands in other comps, whether its items are defensive, and whether it is melee or ranged. Suggested boards are marked as such.
+- **Front, mid and back are labelled** on every board, and the same positions are written out under it.
+
+## From 0.45.4
 - **Fixed "League not running" during a game.** The League client answers slowly while a game is running, and DraftWise treated one slow answer as the client being closed. It now only disconnects when the client has really gone.
 - **TFT games are recognised from the game itself** every few seconds, so the TFT status and overlay work even if the client is slow or closed during the game.
 - Hover the status pill while it says "League not running" to see the last connection problem.

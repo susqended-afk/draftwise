@@ -2286,6 +2286,15 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.45.5',
+    date: 'December 2026',
+    title: 'TFT: Where Everyone Stands',
+    changes: [
+      { type: 'new', text: '<b>Positions for every comp:</b> comps that OP.GG publishes without a board layout now get suggested positions, worked out from where each champion stands in other comps, whether its items are defensive, and whether it is melee or ranged. Suggested boards are marked as such.' },
+      { type: 'improve', text: '<b>Front, mid and back are labelled</b> on every board, and the same positions are written out under it: who is in the front row, the middle rows and the back row.' },
+    ],
+  },
+  {
     version: '0.45.4',
     date: 'December 2026',
     title: 'Stays Connected In Game',

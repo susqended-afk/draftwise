@@ -138,31 +138,32 @@ function styleSteps(d) {
 }
 
 // ---- Comps ----
-function boardHtml(units) {
-  // 4 rows of 7; row 4 is the front line (drawn at the top, facing the enemy). Champions are cut
-  // to the same hexagon as the slot, with the cost colour as the rim.
+function boardHtml(units, suggested) {
+  // 4 rows of 7. Row 4 is the front line (drawn at the top, next to the enemy), row 1 the back.
+  // Champions are cut to the same hexagon as the slot, with the cost colour as the rim.
   const at = {};
   for (const u of units) if (u.x != null) at[`${u.x},${u.y}`] = u;
-  if (!Object.keys(at).length) {
-    // No positions published for this board: show the lineup, cheapest first, instead of an empty grid.
-    const list = units.slice().sort((a, b) => champ(a.id).cost - champ(b.id).cost);
-    return `<div class="t-lineup">${list.map((u) => `<span class="t-lineunit">${unitHtml(u.id, { stars: u.stars, items: u.items || [], size: 'lg' })}<small>${esc(champ(u.id).name)}</small></span>`).join('')}</div><p class="t-muted t-foot">OP.GG has not published positions for this board yet. Put the champions with defensive items in the front row and your carry in a back corner.</p>`;
-  }
+  const ROWS = { 4: 'Front', 3: 'Mid front', 2: 'Mid back', 1: 'Back' };
   let out = '';
   for (let y = 4; y >= 1; y--) {
-    out += `<div class="t-row r${y}">`;
+    out += `<div class="t-rowline"><span class="t-rowname">${ROWS[y]}</span><div class="t-row r${y}">`;
     for (let x = 1; x <= 7; x++) {
       const u = at[`${x},${y}`];
       if (!u) { out += '<span class="t-cell"><span class="t-hex"></span></span>'; continue; }
       const c = champ(u.id);
       out += `<span class="t-cell" title="${esc(c.name)}"><span class="t-hex full cost-${c.cost || 0}"><span class="t-hexin">${c.icon ? `<img src="${esc(c.icon)}" alt="" loading="lazy" />` : ''}<i>${esc(c.name.slice(0, 2))}</i></span></span>
         ${u.stars > 1 ? `<span class="t-stars s${u.stars}">${'★'.repeat(u.stars)}</span>` : ''}
-        ${(u.items || []).length ? `<span class="t-items">${u.items.map((it) => itemHtml(it, 'xs')).join('')}</span>` : ''}
-        <span class="t-cellname">${esc(c.name)}</span></span>`;
+        ${(u.items || []).length ? `<span class="t-items">${u.items.map((it) => itemHtml(it, 'xs')).join('')}</span>` : ''}</span>`;
     }
-    out += '</div>';
+    out += '</div></div>';
   }
-  return `<div class="t-board"><span class="t-side">Front line (faces the enemy)</span>${out}<span class="t-side">Back line</span></div>`;
+  const where = [4, 3, 2, 1].map((y) => {
+    const list = units.filter((u) => u.y === y).sort((p, q) => p.x - q.x).map((u) => esc(champ(u.id).name));
+    return list.length ? `<li><b>${ROWS[y]} row</b><span>${list.join(', ')}</span></li>` : '';
+  }).join('');
+  return `<div class="t-board"><span class="t-side">Enemy side</span>${out}<span class="t-side">Your side</span></div>
+    <ul class="t-where">${where}</ul>
+    ${suggested ? '<p class="t-muted t-foot">Suggested positions. OP.GG has no layout for this board, so each champion is placed by where it stands in other comps, its items, and whether it is melee or ranged. Move your carry away from enemy assassins and hooks.</p>' : ''}`;
 }
 
 // Augments to look for with a comp, matched on what each augment does: it names one of the
@@ -326,7 +327,7 @@ function deckDetail(d) {
     <div class="t-detail-top">
       <div class="t-boardwrap">
         <div class="t-boardhead"><div class="seg t-stages">${stages.map(([k, n]) => `<button class="seg-btn ${st === k ? 'active' : ''}" data-tft-stage="${k}">${n}</button>`).join('')}</div><div class="t-traits">${(b.traits || []).map(traitHtml).join('')}</div></div>
-        ${boardHtml(b.units)}
+        ${boardHtml(b.units, b.suggested)}
       </div>
       <div class="t-itemscol"><h5>Final items</h5>${carryCards || '<p class="t-muted">No item data for this comp yet.</p>'}</div>
     </div>

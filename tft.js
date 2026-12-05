@@ -126,6 +126,53 @@ function createTFT({ opgg, dd, lcu, dir }) {
     };
   }
 
+  // ---- Suggested positions ----
+  // OP.GG publishes a board layout for only some comps. For the rest, each champion gets a row
+  // from, in order: where it stands on the boards that do have a layout; whether its items are
+  // defensive; whether the League champion of the same name is melee or ranged; and its traits.
+  // Front row is 4 (next to the enemy), back row is 1.
+  const DEFENSIVE = /warmog|gargoyle|bramble|dragons? ?claw|sunfire|spirit ?visage|steadfast|protectors? ?vow|evenshroud|redemption|stoneplate|randuin|crownguard/i;
+  const FRONT_TRAIT = /bodyguard|juggernaut|frontman|bruiser|vanguard|sentinel|bastion|warden|guardian|brawler|protector|colossus|mosher|knight|defender/i;
+  const BACK_TRAIT = /trickshot|sniper|marksman|arcanist|mage|sorcerer|gunslinger|sharpshooter|deadeye|invoker|scholar|strategist/i;
+  function placeBoard(units, ctx) {
+    const rows = { 4: [], 3: [], 2: [], 1: [] };
+    for (const u of units) {
+      const items = (u.items || []).map((it) => (ctx.items[it] ? ctx.items[it].name : it));
+      const defensive = items.filter((n) => DEFENSIVE.test(n)).length;
+      const seen = ctx.seen[u.id];
+      const lol = ctx.lol[norm((ctx.champions[u.id] || {}).name)];
+      const traitText = ((ctx.champions[u.id] || {}).traits || []).map((t) => t.name).join(' ');
+      let row;
+      if (seen && seen.length) row = Math.round(seen.reduce((a, b) => a + b, 0) / seen.length);
+      else if (defensive >= 2) row = 4;
+      else if (lol) row = lol.melee ? 4 : 1;
+      else if (FRONT_TRAIT.test(traitText)) row = 4;
+      else if (BACK_TRAIT.test(traitText) || items.length) row = 1;
+      else row = 4;
+      rows[Math.min(4, Math.max(1, row))].push({ u, tank: defensive >= 2 || (lol && lol.tank && !items.length), carry: items.length && defensive < 2, cost: (ctx.champions[u.id] || {}).cost || 0 });
+    }
+    // A row holds seven: spill extra front-liners back a row and extra back-liners forward.
+    for (const [from, to] of [[4, 3], [1, 2], [3, 2], [2, 3]]) while (rows[from].length > 7) rows[to].push(rows[from].pop());
+    const frontCols = [4, 3, 5, 2, 6, 1, 7]; // toughest in the middle
+    const backCols = [7, 6, 5, 4, 3, 2, 1]; // main carry in the corner
+    for (const y of [4, 3]) rows[y].sort((a, b) => Number(b.tank) - Number(a.tank) || b.cost - a.cost).forEach((e, i) => { e.u.x = frontCols[i]; e.u.y = y; });
+    for (const y of [1, 2]) rows[y].sort((a, b) => (a.u.priority || 9) - (b.u.priority || 9) || Number(b.carry) - Number(a.carry) || b.cost - a.cost).forEach((e, i) => { e.u.x = backCols[i]; e.u.y = y; });
+  }
+  async function suggestPositions(decks, champions, items) {
+    const boards = decks.flatMap((d) => [d, d.early, d.middle].filter(Boolean));
+    const todo = boards.filter((b) => b.units.length && !b.units.some((u) => u.x != null));
+    if (!todo.length) return;
+    const seen = {};
+    for (const b of boards) for (const u of b.units) if (u.x != null && u.y != null) (seen[u.id] = seen[u.id] || []).push(u.y);
+    const lol = {};
+    const league = await dd.bundle().catch(() => null);
+    for (const c of (league && league.champions) || []) lol[norm(c.name)] = { melee: ((c.stats && c.stats.attackrange) || 0) <= 250, tank: (c.tags || [])[0] === 'Tank' };
+    for (const b of todo) {
+      placeBoard(b.units, { seen, lol, champions, items });
+      b.suggested = true;
+    }
+  }
+
   // Everything the TFT tab draws.
   async function bundle() {
     const st = await statics();
@@ -180,8 +227,8 @@ function createTFT({ opgg, dd, lcu, dir }) {
         }
         d.rollGuess = true;
       }
-      d.placed = d.units.some((u) => u.x != null);
     }
+    await suggestPositions(decks, champions, items).catch(() => {});
     const meta = (decksRaw && decksRaw.metadata) || {};
     return {
       version: st.version,
