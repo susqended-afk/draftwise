@@ -309,3 +309,35 @@
 .t-row { margin-bottom: calc(var(--hh) * -.17); }
 .t-pickunit { width: 72px; }
 .t-pickunit small { max-width: 76px; white-space: normal; line-height: 1.2; }
+
+/* Board at every level */
+.t-levels { padding: 6px 22px 22px; border-top: 1px solid var(--line); }
+.t-levels > .t-muted { margin: -6px 0 14px; max-width: 84ch; }
+.t-levels .t-foot { margin: 12px 0 0; font-size: 12px; }
+.t-lvlist { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.t-lv { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(150px, 230px); gap: 16px; align-items: center; padding: 11px 16px 10px; background: var(--surface); }
+.t-lv + .t-lv { border-top: 1px solid var(--line); }
+.t-lv.roll { background: rgba(var(--accent-rgb), .08); box-shadow: inset 3px 0 0 var(--accent); }
+.t-lvhead b { display: block; font: 800 24px/1 var(--font-cond); }
+.t-lvhead small { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.t-lvhead em { display: inline-block; margin-top: 6px; font: 700 11.5px var(--font); font-style: normal; color: #0c0e15; background: var(--accent); padding: 2px 7px; border-radius: 4px; }
+.t-lvunits { display: flex; flex-wrap: wrap; gap: 8px 10px; }
+.t-lvunit { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 4px; width: 58px; }
+.t-lvunit small { font-size: 11.5px; color: var(--text-2); max-width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-lvunit.new .t-face { outline: 2.5px solid var(--good); outline-offset: 2px; }
+.t-lvunit.new small { color: var(--good); font-weight: 600; }
+.t-lvunit > i { position: absolute; top: -6px; right: -2px; font: 700 9.5px var(--font); font-style: normal; color: #1c1303; background: var(--c5); padding: 1px 4px; border-radius: 3px; }
+.t-lvnote { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 1.35; }
+.t-lvnote .in { color: var(--good); }
+.t-lvnote .out { color: #ff9a94; }
+.t-planner .t-lv { grid-template-columns: 110px minmax(0, 1fr); }
+.t-planner .t-lvnote { grid-column: 2; }
+@media (max-width: 1180px) { .t-lv { grid-template-columns: 110px minmax(0, 1fr); } .t-lvnote { grid-column: 2; } }
+
+/* TFT lobby / game banner */
+.t-live { display: flex; align-items: center; gap: 11px; padding: 11px 15px; margin: -8px 0 16px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--surface); font-size: 14px; }
+.t-live b { font-weight: 700; white-space: nowrap; }
+.t-live span:last-child { color: var(--text-2); }
+.t-livedot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
+.t-live.in { border-color: rgba(71, 212, 144, .4); background: rgba(71, 212, 144, .07); }
+.t-live.in .t-livedot { background: var(--good); box-shadow: 0 0 0 4px rgba(71, 212, 144, .18); }

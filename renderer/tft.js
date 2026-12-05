@@ -12,6 +12,7 @@ let tftAugTier = 'all';
 let tftAugQuery = '';
 let tftYou = null;
 let tftPlanResult = null;
+let tftState = { inGame: false, queue: false, preview: false, phase: 'None' };
 const tftHave = (() => {
   try { return { units: [], components: [], ...JSON.parse(localStorage.getItem('dw_tft_have') || '{}') }; } catch { return { units: [], components: [] }; }
 })();
@@ -52,6 +53,7 @@ async function loadTft(force) {
   if (!tftData) drawTft();
   try {
     tftData = await api.tftBundle();
+    if (tftData.state) tftState = tftData.state;
     tftLoadedAt = Date.now();
     tftHave.units = tftHave.units.filter((id) => tftData.champions[id]);
     tftHave.components = tftHave.components.filter((id) => tftData.items[id]);
@@ -79,7 +81,8 @@ function drawTft() {
   const pinned = d.decks.find((x) => x.id === d.pin);
   const head = `<div class="page-head t-head"><div><h2>Teamfight Tactics</h2><div class="sub">${esc(meta || 'What players are winning with right now')}</div></div>
     <div class="seg" id="tftTabs">${TABS.map(([k, n]) => `<button class="seg-btn ${tftTab === k ? 'active' : ''}" data-tft-tab="${k}">${n}</button>`).join('')}</div></div>
-    ${pinned ? `<div class="t-pinbar"><span class="chip chip-accent">Pinned</span><b>${esc(pinned.name)}</b><span class="t-muted">shows on the overlay during a TFT game</span><span class="grow"></span><button class="link-btn" data-tft-preview>${d.inGame ? 'Hide overlay preview' : 'Preview overlay'}</button><button class="link-btn" data-tft-pin="">Unpin</button></div>` : ''}`;
+    ${tftState.inGame ? `<div class="t-live in"><span class="t-livedot"></span><b>TFT game in progress</b><span>${pinned ? `The overlay is showing ${esc(pinned.name)}. Press Ctrl+Shift+D in game to hide or show it.` : 'Open a comp below and pin it to keep its board, items and levels on screen over the game.'}</span></div>` : tftState.queue ? `<div class="t-live"><span class="t-livedot"></span><b>TFT ${tftState.phase === 'Matchmaking' ? 'queue' : tftState.phase === 'ReadyCheck' ? 'match found' : 'lobby'}</b><span>${pinned ? `${esc(pinned.name)} is pinned and will show on the overlay when the game starts.` : 'Pin a comp now and it will be on screen when the game starts.'}</span></div>` : ''}
+    ${pinned ? `<div class="t-pinbar"><span class="chip chip-accent">Pinned</span><b>${esc(pinned.name)}</b><span class="t-muted">shows on the overlay during a TFT game</span><span class="grow"></span>${tftState.inGame ? '' : `<button class="link-btn" data-tft-preview>${tftState.preview ? 'Hide overlay preview' : 'Preview overlay'}</button>`}<button class="link-btn" data-tft-pin="">Unpin</button></div>` : ''}`;
   if (!d.ready && tftTab !== 'you' && tftTab !== 'guide') {
     body.innerHTML = `${head}<div class="glass card t-empty"><h4>TFT data didn't load</h4><p>DraftWise couldn't reach OP.GG for the current comps. Check your connection and try again.</p><button class="btn" data-tft-reload>Try again</button></div>`;
     return;
@@ -193,6 +196,52 @@ function deckAugments(d) {
   return `<div class="t-augrow"><h5>Augments to look for</h5><p class="t-muted">Chosen by what each augment does for this comp. Riot does not let apps show augment win rates, so there is no ranking by results here.</p>${groups.map(([name, list]) => `<h6>${name}</h6><div class="t-augpicks">${list.map(cardHtml).join('')}</div>`).join('')}</div>`;
 }
 
+// The board at every level, from level 1 to the comp's last level. OP.GG gives the boards players
+// run at two points on the way (usually levels 5 and 7) and the final one; the levels between are
+// filled in from those, keeping the champions you already have and adding the cheapest next.
+function levelPath(d) {
+  const ids = (b) => (b ? b.units.map((u) => u.id) : []);
+  const F = d.units.map((u) => u.id);
+  const anchors = [ids(d.early), ids(d.middle), F].filter((s) => s.length).sort((a, b) => a.length - b.length).filter((s, i, all) => !i || s.length > all[i - 1].length);
+  if (!anchors.length) return [];
+  const inLater = (id, from) => anchors.slice(from).filter((s) => s.includes(id)).length;
+  const rows = [];
+  let prev = [];
+  for (let level = 1; level <= anchors[anchors.length - 1].length; level++) {
+    const ai = anchors.findIndex((s) => s.length >= level);
+    const target = anchors[ai];
+    let board;
+    if (target.length === level) board = [...target];
+    else {
+      board = [...target].sort((a, b) => Number(prev.includes(b)) - Number(prev.includes(a)) || inLater(b, ai) - inLater(a, ai) || champ(a).cost - champ(b).cost || champ(a).name.localeCompare(champ(b).name)).slice(0, level);
+    }
+    board.sort((a, b) => champ(a).cost - champ(b).cost || champ(a).name.localeCompare(champ(b).name));
+    rows.push({ level, units: board, added: board.filter((id) => !prev.includes(id)), removed: prev.filter((id) => !board.includes(id)), exact: target.length === level });
+    prev = board;
+  }
+  return rows;
+}
+function levelWhen(d, level) {
+  if (level <= 3) return 'Stage 1';
+  const slowAt = d.style === 'slow' ? d.rollLevel : 0;
+  if (slowAt && level > slowAt) return 'After your three-stars';
+  const fast = { 4: 'Stage 2-1', 5: 'Stage 2-5', 6: 'Stage 3-2', 7: d.style === 'fast8' || d.style === 'fast9' ? 'Stage 3-5 or 4-1' : 'Stage 4-1', 8: 'Stage 4-2 to 4-5', 9: 'Stage 5', 10: 'Stage 6' };
+  return fast[level] || '';
+}
+function levelPathHtml(d) {
+  const rows = levelPath(d);
+  if (rows.length < 3) return '';
+  const carry = new Set(d.units.filter((u) => u.items.length).map((u) => u.id));
+  return `<div class="t-levels"><h5>Your board at every level</h5>
+    <p class="t-muted">Read it top to bottom as the game goes on. Green ring: buy and add this champion at that level. The roll level is where this comp spends its gold.</p>
+    <div class="t-lvlist">${rows.map((r) => `<div class="t-lv ${d.rollLevel === r.level ? 'roll' : ''}">
+      <div class="t-lvhead"><b>Level ${r.level}</b><small>${esc(levelWhen(d, r.level))}</small>${d.rollLevel === r.level ? `<em>${d.style === 'slow' ? 'Slow roll here' : 'Roll here'}</em>` : ''}</div>
+      <div class="t-lvunits">${r.units.map((id) => `<span class="t-lvunit ${r.added.includes(id) && r.level > 1 ? 'new' : ''}">${unitHtml(id, { size: 'sm' })}<small>${esc(champ(id).name)}</small>${carry.has(id) ? '<i>items</i>' : ''}</span>`).join('')}</div>
+      <div class="t-lvnote">${r.removed.length ? `<span class="out">Sell ${r.removed.map((id) => esc(champ(id).name)).join(', ')}</span>` : ''}${r.added.length && r.level > 1 ? `<span class="in">Add ${r.added.map((id) => esc(champ(id).name)).join(', ')}</span>` : ''}</div>
+    </div>`).join('')}</div>
+    <p class="t-muted t-foot">Levels ${rows.filter((r) => r.exact).map((r) => r.level).join(', ')} are the boards players run most at that level (OP.GG). The levels between are filled in from those boards.</p></div>`;
+}
+
 // What to open with for a comp: the champions to buy in stage 2, the components to take first and
 // the first item to make, then who to add at each level. All from the comp's own boards and items.
 function startPlan(d) {
@@ -247,6 +296,7 @@ function deckDetail(d) {
       </div>
       <div class="t-itemscol"><h5>Final items</h5>${carryCards || '<p class="t-muted">No item data for this comp yet.</p>'}</div>
     </div>
+    ${levelPathHtml(d)}
     <div class="t-detail-bottom">
       <div>${startPlan(d)}</div>
       <div>${steps.length ? `<h5>Level and roll plan · ${esc(STYLE_NAME(d))}</h5><ol class="t-steps">${steps.map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ol>` : ''}
@@ -469,7 +519,7 @@ document.addEventListener('click', async (e) => {
   if ((el = t('[data-tft-tab]'))) { tftTab = el.dataset.tftTab; tftOpenDeck = null; tftSel = { kind: null, id: null, data: null }; drawTft(); }
   else if ((el = t('[data-tft-stage]'))) { tftStage = el.dataset.tftStage; drawTft(); }
   else if ((el = t('[data-tft-pin]'))) { tftData.pin = await api.tftPin(el.dataset.tftPin); drawTft(); }
-  else if ((el = t('[data-tft-preview]'))) { tftData.inGame = await api.tftPreview(!tftData.inGame); drawTft(); }
+  else if ((el = t('[data-tft-preview]'))) { tftState = await api.tftPreview(!tftState.preview); drawTft(); }
   else if ((el = t('[data-tft-plan-for]'))) {
     const deck = tftData.decks.find((x) => x.id === el.dataset.tftPlanFor);
     tftTab = 'planner';
@@ -510,6 +560,23 @@ document.addEventListener('error', (e) => {
   if (e.target.tagName === 'IMG' && e.target.closest('.t-unit, .t-item, .t-trait, .t-aug, .t-augpick, .t-hexin')) e.target.remove();
 }, true);
 api.onTftPin((id) => { if (tftData) { tftData.pin = id; if (currentView === 'tft') drawTft(); } });
-api.onTftGame((on) => { if (tftData) { tftData.inGame = on; if (currentView === 'tft') drawTft(); } });
+// The client is in a TFT lobby, queue or game: say so in the status pill, open the TFT tab once
+// when that starts, and keep the tab's banner current.
+function tftPill() {
+  const pill = $('#clientPill');
+  if (!pill || !(tftState.queue || tftState.inGame)) return;
+  const what = tftState.inGame ? 'In game' : { Lobby: 'Lobby', Matchmaking: 'In queue', ReadyCheck: 'Match found' }[tftState.phase] || '';
+  pill.lastElementChild.textContent = `TFT${what ? ` · ${what}` : ''}`;
+}
+api.onTftGame((s) => {
+  const was = tftState;
+  tftState = s || tftState;
+  if ((tftState.queue && !was.queue) || (tftState.inGame && !was.inGame)) show('tft');
+  else if (currentView === 'tft') drawTft();
+  if (!tftState.queue && was.queue) renderStatusPill();
+  tftPill();
+});
+api.onStatus(() => setTimeout(tftPill, 0));
+api.tftState().then((s) => { if (s) { tftState = s; tftPill(); } });
 // A new League patch: the comps and item stats describe the old one.
 api.onPatchNew(() => { tftPlanResult = null; tftLoadedAt = 0; if (currentView === 'tft') loadTft(true); });

@@ -1175,11 +1175,15 @@ async function computeAdvice(game, isPreview) {
 }
 
 live.on('data', (game) => {
+  // A second sign of a TFT game, straight from the game itself, in case the client's queue info is missing.
+  const isTft = !!(game && game.gameData && game.gameData.gameMode === 'TFT');
+  if (isTft !== tftLive) { tftLive = isTft; refreshTftGame(); }
   if (previewTimer) stopPreview(); // a real game beats the preview
   startTrackingGameWindow();
   onGameData(game);
 });
 live.on('end', () => {
+  if (tftLive) { tftLive = false; refreshTftGame(); }
   gameStartedAt = 0;
   setTimeout(updatePresence, 500);
   spikes.reset();
@@ -1315,25 +1319,42 @@ async function autoAcceptMatch() {
 // game itself: the overlay shows the comp you chose, the way a second monitor would.
 let tft = null;
 let tftGame = false; // a TFT game is running (from the client's game flow)
+let tftQueue = false; // the lobby, queue or game the client is in is TFT
+let tftLive = false; // the running game reports itself as TFT
 let tftPreview = false;
 const tftActive = () => tftGame || tftPreview;
+const tftState = () => ({ inGame: tftGame, queue: tftQueue, preview: tftPreview, phase: lcu.phase });
+let tftChecking = false;
 async function refreshTftGame() {
-  let on = false;
-  if (lcu.connected && ['GameStart', 'InProgress', 'Reconnect'].includes(lcu.phase)) {
-    const s = await lcu.get('/lol-gameflow/v1/session').catch(() => null);
-    const q = s && s.gameData && s.gameData.queue;
-    on = !!q && (q.gameMode === 'TFT' || q.mapId === 22 || /TFT/i.test(String(q.type || '')));
+  if (tftChecking) return;
+  tftChecking = true;
+  let queue = false;
+  try {
+    if (lcu.connected && lcu.phase && lcu.phase !== 'None') {
+      const s = await lcu.get('/lol-gameflow/v1/session').catch(() => null);
+      const q = s && s.gameData && s.gameData.queue;
+      const map = s && s.map;
+      queue = !!((q && (q.gameMode === 'TFT' || q.mapId === 22 || /TFT|TEAMFIGHT/i.test(`${q.type || ''} ${q.category || ''} ${q.name || ''} ${q.description || ''}`))) || (map && (map.gameMode === 'TFT' || map.id === 22 || map.mapId === 22)));
+    }
+  } finally {
+    tftChecking = false;
   }
-  if (on !== tftGame) {
-    tftGame = on;
-    send('tft:game', tftActive());
+  if (tftLive) queue = true;
+  const game = tftLive || (queue && ['GameStart', 'InProgress', 'Reconnect'].includes(lcu.phase));
+  if (game !== tftGame || queue !== tftQueue) {
+    tftGame = game;
+    tftQueue = queue;
+    send('tft:game', tftState());
+    for (const o of Object.values(overlays)) if (!o.isDestroyed()) o.webContents.send('tft:game', tftState());
     syncOverlay();
     updatePresence();
   }
 }
+setInterval(refreshTftGame, 10000); // the client can report the queue a moment after the phase
+ipcMain.handle('tft:state', () => tftState());
 ipcMain.handle('tft:bundle', async () => {
   try {
-    return { ...(await tft.bundle()), pin: config.tftPin, inGame: tftActive() };
+    return { ...(await tft.bundle()), pin: config.tftPin, state: tftState() };
   } catch (err) {
     return { ready: false, error: String(err.message || err), decks: [], champions: {}, traits: {}, items: {}, components: [], augments: [], pin: config.tftPin };
   }
@@ -1356,9 +1377,9 @@ ipcMain.handle('tft:pin', (_e, id) => {
 });
 ipcMain.handle('tft:preview', (_e, on) => {
   tftPreview = !!on;
-  send('tft:game', tftActive());
+  send('tft:game', tftState());
   syncOverlay();
-  return tftPreview;
+  return tftState();
 });
 
 // ---- Discord status ----
@@ -1378,6 +1399,7 @@ async function presenceNow() {
   const champs = bundle ? bundle.champions : [];
   const withChamp = (c, role) => (c ? { image: /^https:/.test(c.icon) ? c.icon : undefined, imageText: c.name, who: `${c.name}${ROLE_SHORT[role] ? ` ${ROLE_SHORT[role]}` : ''}` } : {});
   if (tftGame) return { details: 'Teamfight Tactics', state: 'In game' };
+  if (tftQueue && lcu.phase !== 'ChampSelect') return { details: 'Teamfight Tactics', state: { Lobby: 'In lobby', Matchmaking: 'In queue', ReadyCheck: 'Match found' }[lcu.phase] || 'In the client' };
   // The Discord application is named "League using DraftWise", so the first line is what you're
   // doing and the second is your champion and role.
   if (inGame) {

@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('dw', {
   tftPlan: (have) => ipcRenderer.invoke('tft:plan', have),
   tftPin: (id) => ipcRenderer.invoke('tft:pin', id),
   tftPreview: (on) => ipcRenderer.invoke('tft:preview', on),
+  tftState: () => ipcRenderer.invoke('tft:state'),
   onTftPin: (cb) => ipcRenderer.on('tft:pin', (_e, s) => cb(s)),
   onTftGame: (cb) => ipcRenderer.on('tft:game', (_e, s) => cb(s)),
   onPatchNew: (cb) => ipcRenderer.on('patch:new', (_e, s) => cb(s)),

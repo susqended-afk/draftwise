@@ -2285,6 +2285,15 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.45.2',
+    date: 'December 2026',
+    title: 'TFT: Every Level',
+    changes: [
+      { type: 'new', text: '<b>Your board at every level:</b> each comp now shows the champions to field from level 1 up to its last level, with when you usually reach that level, who to add (green ring), who to sell, which champions hold the items, and the level to roll at.' },
+      { type: 'fix', text: '<b>TFT games now show up:</b> DraftWise says when you are in a TFT lobby, queue or game in the status pill and with a banner, and opens the TFT tab for you. It now also recognises a TFT game from the game itself, not only from the client.' },
+    ],
+  },
+  {
     version: '0.45.1',
     date: 'December 2026',
     title: 'TFT: Clearer Comps',

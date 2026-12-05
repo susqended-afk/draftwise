@@ -1,6 +1,10 @@
-# TFT: Clearer Comps
+# TFT: Every Level
 
-## New in 0.45.1
+## New in 0.45.2
+- **Your board at every level.** Each comp shows the champions to field from level 1 up to its last level, with when you usually reach that level, who to add, who to sell, which champions hold the items, and the level to roll at.
+- **TFT games now show up.** DraftWise says when you are in a TFT lobby, queue or game in the status pill and with a banner, and opens the TFT tab for you. It now also recognises a TFT game from the game itself, not only from the client.
+
+## From 0.45.1
 - **What to start with.** Every comp opens with numbered steps: the champions to buy in stage 2, the components to take first, the first item to build and how to move it to your carry, who to add by level 7, and who finishes the board.
 - **Augments to look for.** Each comp lists augments that add to its traits or carries, give the items it builds, or help the way it levels, each with the reason. Chosen by what the augment does; Riot does not allow win rates.
 - **Bigger, cleaner boards.** Champions fill their hex slots and are much larger everywhere, items sit on a plate under the champion, and each comp is laid out as board, final items, start plan, roll plan and augments.
