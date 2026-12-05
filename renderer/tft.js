@@ -143,6 +143,11 @@ function boardHtml(units) {
   // to the same hexagon as the slot, with the cost colour as the rim.
   const at = {};
   for (const u of units) if (u.x != null) at[`${u.x},${u.y}`] = u;
+  if (!Object.keys(at).length) {
+    // No positions published for this board: show the lineup, cheapest first, instead of an empty grid.
+    const list = units.slice().sort((a, b) => champ(a.id).cost - champ(b.id).cost);
+    return `<div class="t-lineup">${list.map((u) => `<span class="t-lineunit">${unitHtml(u.id, { stars: u.stars, items: u.items || [], size: 'lg' })}<small>${esc(champ(u.id).name)}</small></span>`).join('')}</div><p class="t-muted t-foot">OP.GG has not published positions for this board yet. Put the champions with defensive items in the front row and your carry in a back corner.</p>`;
+  }
   let out = '';
   for (let y = 4; y >= 1; y--) {
     out += `<div class="t-row r${y}">`;
@@ -228,6 +233,35 @@ function levelWhen(d, level) {
   const fast = { 4: 'Stage 2-1', 5: 'Stage 2-5', 6: 'Stage 3-2', 7: d.style === 'fast8' || d.style === 'fast9' ? 'Stage 3-5 or 4-1' : 'Stage 4-1', 8: 'Stage 4-2 to 4-5', 9: 'Stage 5', 10: 'Stage 6' };
   return fast[level] || '';
 }
+function levelGold(d, level) {
+  if (level <= 3) return '';
+  const early = { 4: 'Keep 10+ gold', 5: 'Keep 20+ gold', 6: 'Keep 30+ gold' };
+  if (d.style === 'slow') {
+    if (level < d.rollLevel) return early[level] || 'Build to 50 gold';
+    if (level === d.rollLevel) return 'Stay at 50, roll the rest';
+    return 'All gold into levels';
+  }
+  const roll = d.rollLevel || 8;
+  if (level < roll) return early[level] || 'Build to 50 gold';
+  if (level === roll) return 'Roll down to 10 to 20';
+  return 'Back to 50 first';
+}
+function whenToMake(d) {
+  const carries = d.units.filter((u) => u.items.length).sort((a, b) => (a.priority || 9) - (b.priority || 9));
+  const need = {};
+  carries.slice(0, 1).forEach((u) => u.items.forEach((it) => item(it).recipe.forEach((c) => { need[c] = (need[c] || 0) + 1; })));
+  const comps = Object.entries(need).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([id]) => item(id).name);
+  const early = d.early ? d.early.units.slice().sort((a, b) => champ(a.id).cost - champ(b.id).cost).slice(0, 3).map((u) => champ(u.id).name) : [];
+  const three = d.units.filter((u) => u.stars >= 3).map((u) => champ(u.id).name);
+  const out = [];
+  if (early.length) out.push(`Your opening shop gives you ${early.join(', ')} or other champions from its early board.`);
+  if (comps.length) out.push(`Your first components include ${comps.join(' or ')}.`);
+  if (d.style === 'slow' && three.length) out.push(`You find pairs of ${three.slice(0, 3).join(', ')} during stage 2.`);
+  if (d.style === 'fast9') out.push('You are on a win streak or have about 60 health or more going into stage 4.');
+  if (d.style === 'fast8' || d.style === 'roll7') out.push('You can reach 50 gold by stage 3 without bleeding too much health.');
+  if (carries[0]) out.push(`No more than one other player is collecting ${champ(carries[0].id).name}.`);
+  return out;
+}
 function levelPathHtml(d) {
   const rows = levelPath(d);
   if (rows.length < 3) return '';
@@ -235,11 +269,11 @@ function levelPathHtml(d) {
   return `<div class="t-levels"><h5>Your board at every level</h5>
     <p class="t-muted">Read it top to bottom as the game goes on. Green ring: buy and add this champion at that level. The roll level is where this comp spends its gold.</p>
     <div class="t-lvlist">${rows.map((r) => `<div class="t-lv ${d.rollLevel === r.level ? 'roll' : ''}">
-      <div class="t-lvhead"><b>Level ${r.level}</b><small>${esc(levelWhen(d, r.level))}</small>${d.rollLevel === r.level ? `<em>${d.style === 'slow' ? 'Slow roll here' : 'Roll here'}</em>` : ''}</div>
+      <div class="t-lvhead"><b>Level ${r.level}</b><small>${esc(levelWhen(d, r.level))}</small>${levelGold(d, r.level) ? `<small class="gold">${esc(levelGold(d, r.level))}</small>` : ''}${d.rollLevel === r.level ? `<em>${d.style === 'slow' ? 'Slow roll here' : 'Roll here'}</em>` : ''}</div>
       <div class="t-lvunits">${r.units.map((id) => `<span class="t-lvunit ${r.added.includes(id) && r.level > 1 ? 'new' : ''}">${unitHtml(id, { size: 'sm' })}<small>${esc(champ(id).name)}</small>${carry.has(id) ? '<i>items</i>' : ''}</span>`).join('')}</div>
       <div class="t-lvnote">${r.removed.length ? `<span class="out">Sell ${r.removed.map((id) => esc(champ(id).name)).join(', ')}</span>` : ''}${r.added.length && r.level > 1 ? `<span class="in">Add ${r.added.map((id) => esc(champ(id).name)).join(', ')}</span>` : ''}</div>
     </div>`).join('')}</div>
-    <p class="t-muted t-foot">Levels ${rows.filter((r) => r.exact).map((r) => r.level).join(', ')} are the boards players run most at that level (OP.GG). The levels between are filled in from those boards.</p></div>`;
+    <p class="t-muted t-foot">${rows.filter((x) => x.exact).length > 1 ? `Levels ${rows.filter((x) => x.exact).map((x) => x.level).join(', ')} are the boards players run most at that level (OP.GG). The levels between are filled in from those boards.` : 'OP.GG has no early or mid-game boards for this comp yet, so the levels below the final board are filled in from it, cheapest champions first.'}${d.rollGuess ? ' The roll level is worked out from the board (three-star champions mean a slow roll).' : ''}</p></div>`;
 }
 
 // What to open with for a comp: the champions to buy in stage 2, the components to take first and
@@ -265,7 +299,7 @@ function startPlan(d) {
     steps.push(['Buy first', `<div class="t-pickrow">${faces(early, true)}</div><p>Your stage 2 board, up to level ${d.early.level}. ${keep.length ? `${keep.map((id) => esc(champ(id).name)).join(', ')} ${keep.length > 1 ? 'stay' : 'stays'} in the final comp, so keep every copy.` : 'None of these stay to the end: they are here because they win early fights.'}${placeholders.length ? ' The dimmed ones are placeholders you sell later.' : ''}</p>`]);
   }
   if (comps.length) {
-    steps.push(['Take first', `<div class="t-pickrow">${comps.slice(0, 3).map((id) => `<span class="t-pickunit">${itemHtml(id, 'lg')}<small>${esc(item(id).name)}</small></span>`).join('')}</div><p>The components this comp uses most. Pick these from the first carousel and early drops.</p>`]);
+    steps.push(['Carousel priority', `<div class="t-pickrow t-carousel">${comps.slice(0, 5).map((id, i) => `${i ? '<em>›</em>' : ''}<span class="t-pickunit">${itemHtml(id, 'lg')}<small>${esc(item(id).name)}</small></span>`).join('')}</div><p>Take the leftmost component you can reach on every carousel, and keep these from early drops. They are ordered by how many of the carry items need them.</p>`]);
   }
   if (first && carries[0]) {
     const rec = item(first).recipe;
@@ -273,7 +307,7 @@ function startPlan(d) {
   }
   if (mid.length) steps.push([`Add by level ${d.middle.level}`, `<div class="t-pickrow">${faces(mid, true)}</div>`]);
   if (late.length) steps.push(['Finish with', `<div class="t-pickrow">${faces(late, false)}</div><p>${carries.length ? `${carries.map((u) => esc(champ(u.id).name)).join(' and ')} ${carries.length > 1 ? 'hold' : 'holds'} the items, so two-star ${carries.length > 1 ? 'them' : 'that champion'} first.` : ''}</p>`]);
-  return steps.length ? `<h5>What to start with</h5><ol class="t-start">${steps.map(([k, v], i) => `<li><span class="t-num">${i + 1}</span><div><b>${k}</b>${v}</div></li>`).join('')}</ol>` : '';
+  return steps.length ? `<h5>Game plan</h5><ol class="t-start">${steps.map(([k, v], i) => `<li><span class="t-num">${i + 1}</span><div><b>${k}</b>${v}</div></li>`).join('')}</ol>` : '';
 }
 
 function deckDetail(d) {
@@ -298,7 +332,7 @@ function deckDetail(d) {
     </div>
     ${levelPathHtml(d)}
     <div class="t-detail-bottom">
-      <div>${startPlan(d)}</div>
+      <div>${whenToMake(d).length ? `<h5>When to play this comp</h5><ul class="t-plan">${whenToMake(d).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${startPlan(d)}</div>
       <div>${steps.length ? `<h5>Level and roll plan · ${esc(STYLE_NAME(d))}</h5><ol class="t-steps">${steps.map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ol>` : ''}
         <div class="t-actions"><button class="btn ${tftData.pin === d.id ? '' : 'btn-accent'}" data-tft-pin="${tftData.pin === d.id ? '' : esc(d.id)}">${tftData.pin === d.id ? 'Unpin from overlay' : 'Pin to in-game overlay'}</button><button class="btn" data-tft-plan-for="${esc(d.id)}">Open in planner</button></div>
       </div>

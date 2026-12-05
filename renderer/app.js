@@ -2285,6 +2285,18 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.45.3',
+    date: 'December 2026',
+    title: 'TFT: Board Fix & Game Plans',
+    changes: [
+      { type: 'fix', text: '<b>Empty boards:</b> some comps have no published positions, and their board showed as an empty grid. Those comps now show their full lineup with pictures and items instead.' },
+      { type: 'fix', text: '<b>Missing roll plans:</b> comps where OP.GG gives no roll level now get one worked out from the board (three-star champions mean a slow roll), so every comp has a level and roll plan.' },
+      { type: 'new', text: '<b>When to play this comp:</b> a short checklist per comp: the opening champions, the components, and the gold or health you need for it.' },
+      { type: 'new', text: '<b>Carousel priority:</b> the components to take, in order, for each comp.' },
+      { type: 'new', text: '<b>Gold at every level:</b> the level-by-level board now also says how much gold to keep at each level and where to roll down.' },
+    ],
+  },
+  {
     version: '0.45.2',
     date: 'December 2026',
     title: 'TFT: Every Level',

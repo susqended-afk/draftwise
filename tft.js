@@ -86,7 +86,7 @@ function createTFT({ opgg, dd, lcu, dir }) {
     return map;
   }
 
-  const board = (b) => (b && Array.isArray(b.units) ? {
+  const board = (b) => (b && Array.isArray(b.units) && b.units.length ? {
     level: Number(b.level) || b.units.length,
     units: b.units.map((u) => ({ id: u.characterId || u.key, x: u.cell ? u.cell.x : null, y: u.cell ? u.cell.y : null })),
     traits: (b.traits || []).filter((t) => t.style > 0).map((t) => ({ id: t.key, style: t.style, units: t.numUnits })),
@@ -164,6 +164,24 @@ function createTFT({ opgg, dd, lcu, dir }) {
     const augments = ((augs && augs.rows) || []).map((r) => ({ id: r[col('apiName')], name: r[col('name')], desc: String(r[col('desc')] || '').replace(/<[^>]+>/g, ''), tier: r[col('tier')] || '', icon: r[col('imageUrl')] || '' })).filter((a) => a.name);
 
     const decks = ((decksRaw && decksRaw.data) || []).map(deck).filter((d) => d.units.length);
+    for (const d of decks) {
+      // OP.GG leaves the roll level out for some comps. Work it out from the board: three-star
+      // champions mean a slow roll at the level where their cost shows up most; otherwise it is
+      // a level 8 comp, or level 9 when the board has nine champions.
+      if (!d.rollLevel) {
+        const three = d.units.filter((u) => u.stars >= 3).map((u) => (champions[u.id] ? champions[u.id].cost : 0)).filter(Boolean);
+        if (three.length) {
+          const top = Math.max(...three);
+          d.rollLevel = top <= 1 ? 5 : top === 2 ? 6 : top === 3 ? 7 : 8;
+          d.style = top <= 3 ? 'slow' : 'fast8';
+        } else {
+          d.rollLevel = 8;
+          d.style = 'fast8';
+        }
+        d.rollGuess = true;
+      }
+      d.placed = d.units.some((u) => u.x != null);
+    }
     const meta = (decksRaw && decksRaw.metadata) || {};
     return {
       version: st.version,

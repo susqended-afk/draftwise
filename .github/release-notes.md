@@ -1,6 +1,13 @@
-# TFT: Every Level
+# TFT: Board Fix & Game Plans
 
-## New in 0.45.2
+## New in 0.45.3
+- **Fixed empty boards.** Some comps have no published positions, and their board showed as an empty grid. Those comps now show their full lineup with pictures and items instead.
+- **Fixed missing roll plans.** Comps where OP.GG gives no roll level now get one worked out from the board, so every comp has a level and roll plan.
+- **When to play this comp.** A short checklist per comp: the opening champions, the components, and the gold or health you need for it.
+- **Carousel priority.** The components to take, in order, for each comp.
+- **Gold at every level.** The level-by-level board now also says how much gold to keep at each level and where to roll down.
+
+## From 0.45.2
 - **Your board at every level.** Each comp shows the champions to field from level 1 up to its last level, with when you usually reach that level, who to add, who to sell, which champions hold the items, and the level to roll at.
 - **TFT games now show up.** DraftWise says when you are in a TFT lobby, queue or game in the status pill and with a banner, and opens the TFT tab for you. It now also recognises a TFT game from the game itself, not only from the client.
 
