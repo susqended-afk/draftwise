@@ -1400,6 +1400,53 @@ ipcMain.handle('tft:preview', (_e, on) => {
   return tftState();
 });
 
+// ---- League's own display settings ----
+// Switches League's built-in options on or off through the League client, the same as ticking them
+// in League's own settings menu. Nothing is sent to the game itself: League reads them when the
+// next game starts.
+const LEAGUE_SETTINGS = {
+  ShowAttackRadius: 'HUD', // Interface > Show Attack Range
+  ShowTurretRangeIndicators: 'General', // Game > Show Turret Range Indicators
+};
+function findSetting(all, name) {
+  const want = name.toLowerCase();
+  for (const [section, values] of Object.entries(all || {})) {
+    if (!values || typeof values !== 'object') continue;
+    const key = Object.keys(values).find((k) => k.toLowerCase() === want);
+    if (key) return { section, key, value: values[key] };
+  }
+  return null;
+}
+const isOn = (v) => v === true || v === 1 || v === '1' || v === 'true';
+ipcMain.handle('league:settings', async () => {
+  if (!lcu.connected) return { connected: false };
+  const all = await lcu.get('/lol-game-settings/v1/game-settings').catch(() => null);
+  if (!all) return { connected: true, ready: false };
+  const out = { connected: true, ready: true, values: {} };
+  for (const name of Object.keys(LEAGUE_SETTINGS)) {
+    const f = findSetting(all, name);
+    out.values[name] = f ? isOn(f.value) : null;
+  }
+  return out;
+});
+ipcMain.handle('league:setting', async (_e, name, on) => {
+  if (!(name in LEAGUE_SETTINGS)) return { ok: false, error: 'Unknown setting' };
+  if (!lcu.connected) return { ok: false, error: 'Open the League client to change this.' };
+  try {
+    const all = await lcu.get('/lol-game-settings/v1/game-settings');
+    const f = findSetting(all, name) || { section: LEAGUE_SETTINGS[name], key: name, value: false };
+    // Keep the type the client uses for this setting (true/false, 1/0 or "1"/"0").
+    const value = typeof f.value === 'number' ? (on ? 1 : 0) : typeof f.value === 'string' ? (on ? '1' : '0') : !!on;
+    await lcu.request('PATCH', '/lol-game-settings/v1/game-settings', { [f.section]: { [f.key]: value } });
+    await lcu.request('POST', '/lol-game-settings/v1/save').catch(() => {});
+    const check = findSetting(await lcu.get('/lol-game-settings/v1/game-settings'), name);
+    const now = check ? isOn(check.value) : !!on;
+    return { ok: now === !!on, on: now, error: now === !!on ? '' : 'League did not accept the change.' };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+});
+
 // ---- Discord status ----
 // "Playing League using DraftWise" on your Discord profile, with what you're doing. Only while the
 // League client or a game is open, and only when the switch in Settings is on. The application

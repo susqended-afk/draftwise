@@ -380,3 +380,5 @@ body.dim .backdrop-shade { background: var(--bg); }
 .who-head-you { font-weight: 500; }
 .r-row.safe { grid-template-columns: minmax(0, 1fr) 62px 50px 16px; }
 .tc-also { color: var(--muted) !important; }
+
+.set-note { margin: -4px 0 10px; font-size: 13px; color: var(--muted); line-height: 1.45; }

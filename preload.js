@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('dw', {
   onReadyCheckAccepted: (cb) => ipcRenderer.on('readycheck:accepted', () => cb()),
   patchDiff: () => ipcRenderer.invoke('patch:diff'),
   patchCheck: () => ipcRenderer.invoke('patch:check'),
+  leagueSettings: () => ipcRenderer.invoke('league:settings'),
+  setLeagueSetting: (name, on) => ipcRenderer.invoke('league:setting', name, on),
   tftBundle: () => ipcRenderer.invoke('tft:bundle'),
   tftUnit: (id) => ipcRenderer.invoke('tft:unit', id),
   tftHolders: (id) => ipcRenderer.invoke('tft:holders', id),

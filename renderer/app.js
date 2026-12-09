@@ -119,6 +119,7 @@ function show(view) {
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   moveIndicator();
   if (view === 'profile') renderProfile();
+  if (view === 'settings') renderLeagueDisplay();
   if (view === 'tiers') renderTierList();
   if (view === 'patch') renderPatchNotes();
   if (view === 'lolpatch') renderLolPatch();
@@ -1981,6 +1982,30 @@ $$('[data-setting]').forEach((el) => el.addEventListener('change', async () => {
   if (el.dataset.setting === 'autoUpdate') renderVersion(lastUpdateStatus);
 }));
 
+// League's own display settings (attack range, turret range), changed through the League client.
+async function renderLeagueDisplay() {
+  const boxes = $$('[data-league-setting]');
+  if (!boxes.length) return;
+  const s = await api.leagueSettings().catch(() => ({ connected: false }));
+  const note = $('#leagueDisplayNote');
+  boxes.forEach((el) => {
+    const v = s.values ? s.values[el.dataset.leagueSetting] : null;
+    el.checked = !!v;
+    el.disabled = !s.ready || v == null;
+  });
+  note.textContent = !s.connected ? 'Open the League client to change these. They switch League\'s own settings, the same as ticking them in League\'s settings menu.'
+    : !s.ready ? 'The League client did not send its settings. Try again in a moment.'
+    : 'These switch League\'s own settings, the same as ticking them in League\'s settings menu. They apply from your next game.';
+}
+$$('[data-league-setting]').forEach((el) => el.addEventListener('change', async () => {
+  el.disabled = true;
+  const r = await api.setLeagueSetting(el.dataset.leagueSetting, el.checked).catch((err) => ({ ok: false, error: String(err) }));
+  if (r.ok) snack(el.checked ? 'Turned on in League. It applies from your next game.' : 'Turned off in League.');
+  else snack(`Could not change it: ${r.error || 'unknown error'}`);
+  renderLeagueDisplay();
+}));
+api.onStatus(() => { if (currentView === 'settings') renderLeagueDisplay(); });
+
 // ================= Win-rate data settings =================
 function renderStatsStatus(s, info) {
   const status = $('#statsStatus');
@@ -2285,6 +2310,14 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.46.1',
+    date: 'December 2026',
+    title: 'Attack Range Setting',
+    changes: [
+      { type: 'new', text: '<b>Settings → League display:</b> switch on League\'s own "Show attack range" and "Show turret range" from DraftWise. Your range circle then shows whenever you attack-move or hold C. DraftWise changes League\'s setting through the client; it never presses or holds keys for you, so chat is never affected and there is nothing for anti-cheat to flag.' },
+    ],
+  },
   {
     version: '0.46.0',
     date: 'December 2026',

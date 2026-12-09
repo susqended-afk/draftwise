@@ -1,6 +1,9 @@
-# TFT: Comp Guides
+# Attack Range Setting
 
-## New in 0.46
+## New in 0.46.1
+- **Settings → League display.** Switch on League's own "Show attack range" and "Show turret range" from DraftWise. Your range circle then shows whenever you attack-move or hold C. DraftWise changes League's setting through the client; it never presses or holds keys for you, so chat is never affected.
+
+## From 0.46
 - **Every comp is now a full guide page** with the same layout: general info with the board, when to make it and how to play it, a levelling guide (level, stage and gold in one strip), an early game plan and a mid game plan each with their own board and tips, and your board at every level.
 - **Right-hand column.** Carousel priority, recommended augments and carry items with recipes sit beside the guide.
 - **Copy team code.** Copies the comp so you can paste it into the in-game Team Planner.
