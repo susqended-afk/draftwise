@@ -1,0 +1,65 @@
+name: League patch watch
+
+# Every few hours, asks Riot whether a new League patch is live. When one is, it loads the new
+# champions, items, runes and TFT data through DraftWise's own code (.github/scripts/patch-check.js),
+# records the patch in .github/patch.json and opens an issue listing new champions and items and
+# whether every check passed. Installed copies load new patch data by themselves; a failed check
+# means some part of the app needs a fix and a new release.
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run the checks even if the patch hasn't changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: patch-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Riot's live patch
+        id: check
+        continue-on-error: true
+        run: node .github/scripts/patch-check.js ${{ inputs.force && '--force' || '' }}
+
+      - name: Record the patch
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/patch.json
+          git diff --cached --quiet || git commit -m "Patch ${{ steps.check.outputs.patch }} (${{ steps.check.outputs.version }}) checked"
+          git push
+
+      - name: Open an issue for the patch
+        if: steps.check.outputs.changed == 'true' || inputs.force
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ steps.check.outputs.ok }}" = "true" ]; then
+            title="Patch ${{ steps.check.outputs.patch }} is live: DraftWise checks passed"
+          else
+            title="Patch ${{ steps.check.outputs.patch }} is live: DraftWise needs a fix"
+          fi
+          test -f patch-report.md || echo "The patch check didn't finish. See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > patch-report.md
+          gh issue create --title "$title" --body-file patch-report.md
+
+      - name: Fail the run when a check failed
+        if: steps.check.outcome == 'failure'
+        run: exit 1

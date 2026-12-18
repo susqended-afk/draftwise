@@ -16,8 +16,24 @@ const SR_QUEUES = new Set([400, 420, 430, 440, 480, 490, 700]); // Summoner's Ri
 const RANKED = new Set([420, 440]);
 
 // Legacy lane/role fields in the client's game details -> our role names.
-// The support item (and its upgrades): only supports buy it.
+// The support item (and its upgrades): only supports buy it. These are the ones known when this was
+// written; learnSupportItems adds whatever the live patch has, so a reworked or new support item
+// still marks its owner as the support.
 const SUPPORT_ITEMS = new Set([3865, 3866, 3867, 3869, 3870, 3871, 3876, 3877]);
+
+// Riot's item.json: the support quest item and its upgrades are the Summoner's Rift lane items that
+// pay gold over time (tags Lane and GoldPer).
+function supportItemIds(itemJson) {
+  const ids = [];
+  for (const [id, it] of Object.entries((itemJson && itemJson.data) || {})) {
+    const t = it.tags || [];
+    if (it.maps?.['11'] && Number(id) <= 99999 && t.includes('GoldPer') && t.includes('Lane')) ids.push(Number(id));
+  }
+  return ids;
+}
+function learnSupportItems(itemJson) {
+  for (const id of supportItemIds(itemJson)) SUPPORT_ITEMS.add(id);
+}
 
 // s: the player's end-of-game stats and minutes: the game length, to tell supports from bot laners when
 // the client doesn't say which is which.
@@ -222,4 +238,4 @@ function createPersonal(dir) {
   return { load, sync, pool, versus, toughest, summary, all, saveReview, latestReview, needsReview, markNoReview, tilt, reviews };
 }
 
-module.exports = { createPersonal, roleOf };
+module.exports = { createPersonal, roleOf, learnSupportItems, supportItemIds, SUPPORT_ITEMS };

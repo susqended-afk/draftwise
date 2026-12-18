@@ -10,7 +10,7 @@ const { prepareItems, advise, laneOf } = require('./advisor');
 const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list } = require('./opgg');
 const { analyzeKit } = require('./kits');
 const { StatsCollector, createQueries, REGION_NAMES, BRACKETS } = require('./stats');
-const { createPersonal } = require('./personal');
+const { createPersonal, learnSupportItems } = require('./personal');
 const { roleWeights, assignRoles, roleChances } = require('./lanes');
 const { scoutGame } = require('./scout');
 const { scoreCandidates, reasonsFor, dropList } = require('./coach');
@@ -298,6 +298,7 @@ async function getAdvisorCtx() {
   const champs = {};
   for (const c of bundle.champions) champs[c.id] = c;
   const { all, pool } = prepareItems(itemJson);
+  learnSupportItems(itemJson);
   advisorCtx = { champs, items: all, pool, kits: {}, stats: queries };
   return advisorCtx;
 }
@@ -1939,6 +1940,7 @@ async function checkForNewPatch(force = false) {
       opggRoleRatesFetch = null;
       opgg.clear();
       patchDiff.reset();
+      dd.itemData().then(learnSupportItems).catch(() => {});
       await refreshQueries();
       const now = await dd.latestVersion();
       const short = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -2056,6 +2058,8 @@ app.whenReady().then(() => {
     }
   });
   refreshQueries();
+  // This patch's support items, before match history is read (it tells supports from bot laners).
+  dd.itemData().then(learnSupportItems).catch(() => {});
   createWindow();
   lcu.start();
   live.start();

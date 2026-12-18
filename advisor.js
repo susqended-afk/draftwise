@@ -21,8 +21,19 @@ const HEALERS = new Set([
 ]);
 const POSITIONS = { TOP: 'top', JUNGLE: 'jungle', MIDDLE: 'middle', BOTTOM: 'bottom', UTILITY: 'utility' };
 const EXCLUDE_TAGS = ['Consumable', 'Trinket', 'Jungle', 'Lane', 'GoldPer'];
-// Starting items and consumables: the first things to sell when the bag is full.
-const SELL_FIRST = new Set([1054, 1055, 1056, 1083, 2003, 2031, 2033, 2055]);
+// Starting items and consumables: the first things to sell when the bag is full. These are the
+// ones known when this was written; prepareItems also marks every lane starter in the live patch's
+// item data (isStarter), so starters Riot adds later (Doran's Bow, Doran's Helm...) count too.
+const SELL_FIRST = new Set([1054, 1055, 1056, 1083, 1086, 1120, 2003, 2031, 2033, 2055]);
+
+// A lane starter or potion/ward in Riot's item.json: cheap, sold in lane, builds into nothing
+// (consumables may: Refillable -> Corrupting). Not trinkets, not the support quest item.
+function isStarter(it) {
+  const t = it.tags || [];
+  if (!t.includes('Lane') || t.includes('GoldPer') || t.includes('Trinket')) return false;
+  if ((it.gold?.total || 0) > 500) return false;
+  return !(it.into || []).length || t.includes('Consumable');
+}
 const SITUATIONAL = new Set(['gw', 'armor', 'mr', 'stasis', 'spellshield', 'shield', 'maxhp', 'apen', 'mpen', 'tenacity', 'cleanse', 'antishield', 'anticrit', 'antias', 'spellblade']);
 
 const strip = (s) => String(s || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
@@ -75,6 +86,7 @@ function prepareItems(itemJson) {
   for (const [id, it] of Object.entries(itemJson.data)) {
     const item = { id: Number(id), name: it.name, gold: it.gold?.total || 0, sell: it.gold?.sell || 0, from: (it.from || []).map(Number), tags: it.tags || [], stats: it.stats || {}, desc: strip(it.description).toLowerCase() };
     item.feat = features(item);
+    item.starter = SELL_FIRST.has(item.id) || (!!it.maps?.['11'] && isStarter(it));
     all[id] = item;
     if (!it.maps?.['11'] || it.inStore === false || it.hideFromAll || it.requiredAlly || it.requiredChampion || !it.gold?.purchasable) continue;
     if (Number(id) > 99999) continue; // special-mode copies (Arena, Brawl...) that ranked games don't sell
@@ -568,7 +580,7 @@ function advise(game, { champs, items, pool, kits = {}, stats = null, build = nu
       const fits = plan.items.slice(0, freeSlots);
       plan = { ...plan, items: fits, spend: fits.reduce((n, i) => n + i.cost, 0) };
     } else {
-      const sellable = self.items.find((id) => SELL_FIRST.has(id)) || self.items.find((id) => items[id] && items[id].tags.includes('Consumable'));
+      const sellable = self.items.find((id) => SELL_FIRST.has(id) || items[id]?.starter) || self.items.find((id) => items[id] && items[id].tags.includes('Consumable'));
       plan = { ...plan, items: [], spend: 0, blocked: true, makeRoom: sellable ? { id: sellable, name: items[sellable].name, refund: items[sellable].sell } : null };
     }
   }
@@ -644,4 +656,4 @@ function advise(game, { champs, items, pool, kits = {}, stats = null, build = nu
   };
 }
 
-module.exports = { prepareItems, advise, laneOf, champProfile, damageTypeOf, buyNow };
+module.exports = { prepareItems, advise, laneOf, champProfile, damageTypeOf, buyNow, isStarter, SELL_FIRST };
