@@ -1,6 +1,10 @@
-# Attack Range Setting
+# Item Lists Follow Every Patch
 
-## New in 0.46.1
+## New in 0.46.2
+- **Starting items from every patch.** When your bag is full, the build advice says which starting item to sell. That list now comes from each patch's item data, so new starters count right away. Doran's Bow and Doran's Helm were missing before and are fixed.
+- **Support items from every patch.** Your match history tells supports from bot laners by the support item. DraftWise now learns that item from each patch's item data, so a new or reworked support item can't make support games show up as bot lane.
+
+## From 0.46.1
 - **Settings → League display.** Switch on League's own "Show attack range" and "Show turret range" from DraftWise. Your range circle then shows whenever you attack-move or hold C. DraftWise changes League's setting through the client; it never presses or holds keys for you, so chat is never affected.
 
 ## From 0.46

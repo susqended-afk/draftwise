@@ -2311,6 +2311,15 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.46.2',
+    date: 'December 2026',
+    title: 'Item Lists Follow Every Patch',
+    changes: [
+      { type: 'fix', text: '<b>Starting items from every patch:</b> when your bag is full, the build advice says which starting item to sell. That list now comes from each patch\'s item data, so new starters count right away. Doran\'s Bow and Doran\'s Helm were missing before and are fixed.' },
+      { type: 'improve', text: '<b>Support items from every patch:</b> your match history tells supports from bot laners by the support item. DraftWise now learns that item from each patch\'s item data, so a new or reworked support item can\'t make support games show up as bot lane.' },
+    ],
+  },
+  {
     version: '0.46.1',
     date: 'December 2026',
     title: 'Attack Range Setting',
