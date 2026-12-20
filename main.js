@@ -749,9 +749,32 @@ ipcMain.handle('meta:synergy', async (_e, champKey, role, allyRole) => {
   const ctx = await getAdvisorCtx();
   const me = idOfKey(ctx, champKey);
   if (!me || !role || !ally) return { role: ally, list: [] };
-  const list = await opgg.synergy(me, role, ally).catch(() => []);
-  return { role: ally, list: list.filter((x) => x.games >= 100) };
+  const [list, allyLane] = await Promise.all([opgg.synergy(me, role, ally).catch(() => []), opgg.laneMeta(ally).catch(() => ({}))]);
+  // Each partner's estimated win rate with you: the partner's own strength in its role, plus as much of
+  // the pair's record beyond both champions' strength as its games can be trusted (SYNERGY_TRUST).
+  const byName = new Map(Object.values(ctx.champs).map((c) => [c.key, c.name]));
+  const rows = list.filter((x) => x.games >= 100);
+  const tot = rows.reduce((a, r) => [a[0] + r.games, a[1] + r.winRate * r.games], [0, 0]);
+  const mine = tot[0] ? tot[1] / tot[0] : 0.5; // your champion's record with any partner here
+  const k = SYNERGY_TRUST[[role, ally].sort().join('|')] || Infinity;
+  const avgPartner = Object.values(allyLane).reduce((a, v) => [a[0] + (v.play || 0), a[1] + (v.winRate || 0.5) * (v.play || 0)], [0, 0]);
+  const laneMean = avgPartner[0] ? avgPartner[1] / avgPartner[0] : 0.5;
+  return {
+    role: ally,
+    trusted: Number.isFinite(k),
+    list: rows.map((x) => {
+      const base = allyLane[byName.get(x.championId)]?.winRate ?? laneMean;
+      const expected = mine + (base - laneMean);
+      const w = Number.isFinite(k) ? x.games / (x.games + k) : 0;
+      return { ...x, expected, estimate: expected + w * (x.winRate - expected), synergy: w * (x.winRate - expected) };
+    }),
+  };
 });
+// How far to trust one pair of teammates' own games, by roles: the pair's result beyond both champions'
+// strength counts for games / (games + K). Measured on patch 16.24 over every pair with 100+ games: real
+// synergy is about 1.3 points for bot + support, 0.8 for jungle + mid, 0.7 for top + mid, and not
+// measurable (no more than chance) for the other seven role pairs, so there only strength counts.
+const SYNERGY_TRUST = { 'bottom|utility': 1544, 'jungle|middle': 3759, 'middle|top': 5790 };
 
 // The matchup build as an item set in the in-game shop: start, core in order, boots, then the
 // options players win with for items 4 to 6.
@@ -1699,7 +1722,9 @@ ipcMain.handle('personal:select', (_e, role, oppId, champId) => {
   role = cleanRole(role);
   return {
     games: personal.summary().games,
-    pool: personal.pool(role).slice(0, 8),
+    // Each pool champion with your estimated win rate on it (personal.estimate, trusted by its games).
+    pool: (() => { const t = personal.trust(); return personal.pool(role).slice(0, 8).map((v) => ({ ...v, est: personal.estimate(v, t) })); })(),
+    trust: personal.trust(),
     versus: oppId ? personal.versus(cleanId(oppId), cleanId(champId) || null) : null,
     toughest: personal.toughest(role, 4),
   };
@@ -1724,7 +1749,7 @@ async function championPositions() {
 // Every champion in a lane for a rank range: OP.GG's own lane list for Emerald+ (one request), or
 // each champion's stats at the chosen rank (one request per champion, results streamed in as they
 // arrive and cached for hours).
-const TIERLIST_RANKS = { all: 'All ranks', iron: 'Iron', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum', emerald: 'Emerald', diamond: 'Diamond', gold_plus: 'Gold+', platinum_plus: 'Platinum+', emerald_plus: 'Emerald+', diamond_plus: 'Diamond+', master_plus: 'Master+' };
+const TIERLIST_RANKS = { iron: 'Iron', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum', emerald: 'Emerald', diamond: 'Diamond', gold_plus: 'Gold+', platinum_plus: 'Platinum+', emerald_plus: 'Emerald+', diamond_plus: 'Diamond+', master_plus: 'Master+' };
 const tierLists = new Map();
 function tierList(role, rank) {
   const key = `${role}|${rank}`;
@@ -1757,6 +1782,67 @@ function tierList(role, rank) {
   return p;
 }
 ipcMain.handle('meta:tierlistRanks', () => TIERLIST_RANKS);
+
+// ---- Bans ----
+// Your solo queue rank as OP.GG names it, for numbers from players at your level: champion strength
+// differs a lot between ranks (on patch 16.24 Emerald+ win rates explain only about 35% of how
+// strong champions are in Bronze, where they also spread twice as wide). Emerald+ when unranked.
+const RANK_KEYS = { IRON: 'iron', BRONZE: 'bronze', SILVER: 'silver', GOLD: 'gold', PLATINUM: 'platinum', EMERALD: 'emerald', DIAMOND: 'diamond', MASTER: 'master_plus', GRANDMASTER: 'master_plus', CHALLENGER: 'master_plus' };
+let myRankCache = null;
+async function myRank() {
+  if (myRankCache && Date.now() - myRankCache.at < 30 * 60 * 1000) return myRankCache.rank;
+  let rank = 'emerald_plus';
+  if (lcu.connected) {
+    const r = await lcu.rankedFor().catch(() => null);
+    if (r && r.solo && RANK_KEYS[r.solo.tier]) rank = RANK_KEYS[r.solo.tier];
+  }
+  myRankCache = { at: Date.now(), rank };
+  return rank;
+}
+
+// The bans that save you the most games. A ban takes the champion away from both teams, so in any role
+// but yours your teammate is as likely to get it as the enemy and the ban gains nothing on average. It
+// pays off in your own lane, where only the enemy can have it:
+//   value = (chance the enemy laner is X when X isn't banned) x (how much X wins there, at your rank)
+// plus, when your champion is known, how much more X beats it than the two champions' strength predicts
+// (main.js counterRow, from Emerald+ matchups, the only rank OP.GG has them for). Win rates are pulled
+// toward 50% by 1,000 games so a rarely played champion's lucky record can't top the list.
+// Researched on patch 16.24 (Bronze): the old "OP picks" (Emerald+ top tier by ban + win rate) were worth
+// about 0 win-rate points per role, sometimes less (Lee Sin, Darius lose more than average in Bronze);
+// the best three by this measure 0.3 to 0.5. Personal "nemesis" records were left out: across 58 lane
+// opponents faced 2+ times, the user's results varied less than chance alone would make them.
+ipcMain.handle('meta:bans', async (_e, role, champKey) => {
+  role = cleanRole(role);
+  if (!role) return null;
+  const ctx = await getAdvisorCtx();
+  const rank = await myRank();
+  const rows = await tierList(role, rank).catch(() => []);
+  const vsMe = new Map();
+  const me = champKey ? idOfKey(ctx, cleanId(champKey)) : null;
+  if (me) {
+    const laneRaw = await opgg.laneMeta(role).catch(() => ({}));
+    const baseByName = Object.fromEntries(Object.entries(laneRaw).map(([n, v]) => [n.toLowerCase(), v.winRate]));
+    const other = Object.keys(laneRaw).map((n) => Object.values(ctx.champs).find((c) => c.name === n)).find((c) => c && c.id !== me);
+    const g = other ? await opgg.guide(me, other.id, role).catch(() => null) : null;
+    const table = g?.data?.counters || [];
+    const tot = table.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
+    const myBase = tot[0] ? tot[1] / tot[0] : 0.5;
+    // Rows are your results against each opponent; counterRow turns them around to the opponent's side.
+    for (const r of table.filter((x) => x.play >= 100)) {
+      const c = counterRow(r, baseByName, myBase, role);
+      vsMe.set(r.champion_id, { delta: c.delta, winRate: c.winRate, games: r.play });
+    }
+  }
+  const K = 1000;
+  const list = rows.filter((r) => r.games >= 200 && r.championId !== (me ? ctx.champs[me].key : -1)).map((r) => {
+    const wr = (r.winRate * r.games + 0.5 * K) / (r.games + K);
+    const face = Math.min(1, (r.pickRate || 0) / (1 - Math.min(0.9, r.banRate || 0)) / 2);
+    const mu = vsMe.get(r.championId);
+    const edge = wr - 0.5 + (mu ? mu.delta : 0);
+    return { championId: r.championId, value: face * edge, face, winRate: r.winRate, games: r.games, vsYou: mu && mu.delta >= 0.005 ? mu : null };
+  }).filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
+  return { rank, rankLabel: TIERLIST_RANKS[rank] || 'Emerald+', role, list: list.slice(0, 12) };
+});
 ipcMain.handle('meta:tierlist', async (_e, role, rank) => {
   role = cleanRole(role);
   if (!role || !TIERLIST_RANKS[rank]) return [];
@@ -1919,8 +2005,17 @@ function coachPool(role) {
 async function computeCoachPool(role) {
   const ctx = await getAdvisorCtx();
   const champs = Object.values(ctx.champs);
-  const [mastery, lane, positions] = await Promise.all([lcu.connected ? lcu.masteryOf().catch(() => ({})) : {}, opgg.laneMeta(role).catch(() => ({})), championPositions()]);
-  const cands = scoreCandidates({ role, pool: personal.pool(role), mastery, lane, champs, positions });
+  const [mastery, laneE, positions, rank] = await Promise.all([lcu.connected ? lcu.masteryOf().catch(() => ({})) : {}, opgg.laneMeta(role).catch(() => ({})), championPositions(), myRank()]);
+  // Champion strength at your rank (tierList), Emerald+ when that's your rank or the list isn't in.
+  let lane = laneE;
+  if (rank !== 'emerald_plus') {
+    const rows = await tierList(role, rank).catch(() => []);
+    if (rows.length >= 20) {
+      const nameOf = new Map(champs.map((c) => [c.key, c.name]));
+      lane = Object.fromEntries(rows.filter((r) => nameOf.has(r.championId)).map((r) => [nameOf.get(r.championId), { winRate: r.winRate, tier: r.tier, play: r.games, roleRate: r.roleRate ?? laneE[nameOf.get(r.championId)]?.roleRate ?? 0.5 }]));
+    }
+  }
+  const cands = scoreCandidates({ role, pool: personal.pool(role), mastery, lane, champs, positions, trust: personal.trust() });
   if (!cands.length) return { role, main: null, backups: [] };
   const main = cands[0];
   // Backups: strong picks that also beat the main's worst matchups.

@@ -1,6 +1,14 @@
-# Build Paths: Items That Match How You're Actually Building
+# Bans, Picks And Comps From The Data, At Your Rank
 
-## New in 0.46.6
+## New in 0.46.7
+- **Bans for your rank and your lane.** Emerald+ numbers explain only about a third of how strong champions are in Bronze, so bans now use players at your rank (read from your client). And a ban takes a champion from both teams: anywhere but your own lane your teammate is as likely to get it, so the ban gains nothing on average. Bans are now the champions you'd most often face in your lane times how much they win there, plus anything that beats the champion you're hovering. The old suggestions were worth about nothing in Bronze (Lee Sin and Darius even lose more than average there).
+- **Your own champions count for more than counters.** Measured from your own games: your results really differ by champion, by far more than counter-picking is worth. Counters, Ready picks and pick lists now add your estimated edge on each champion, trusting each record by how many games it has. "Nemesis" records (a few games against one opponent) turned out to be luck and are no longer ban reasons.
+- **Team-comp rules taken out of the rankings.** Across 7,000+ teammate pairs and millions of games, mixing AP and AD, having a frontline or adding crowd control made no measurable difference. Picks no longer get points for "your team needs magic damage", the draft estimate no longer subtracts for it, and the "Carry pick" card is now "Strongest picks for this game", ranked by strength, your lane matchup and your record, with a real estimated win rate.
+- **Duo partners ranked by real synergy.** Pairings only matter measurably for bot + support (and a little for jungle + mid). The best partner list now ranks by each partner's strength plus the part of the pairing the data can trust.
+- **Tier list fixed.** For ranks other than Emerald+, each champion now shows its numbers for the role you picked (it showed its main role's), with exact win rates instead of whole percents. "All ranks" was Emerald+ under another name and is gone.
+- **Draft estimate:** your lane uses the estimated matchup, not the raw record.
+
+## From 0.46.6
 - **Builds as paths, not one exact order.** Players agree on their first two items and branch after that, so the single three-item build DraftWise showed matched only about 17% of players for a typical champion (9% for Kayn). Builds now show the paths players take: the main path matches about half of a champion's players, and the paths shown together cover nearly 9 in 10.
 - **The in-game advisor follows your path.** Once you finish your first item, the advice follows players who built the same thing. A Kayn who opens Black Cleaver now gets Rhaast items (Death's Dance next), not the Shadow Assassin build.
 - **Other paths in every build card** and counter plan, with how many players take each.

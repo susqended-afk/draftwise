@@ -8,11 +8,18 @@
 const TIER_NAMES = ['OP', 'S', 'A', 'B', 'C', 'D'];
 const TIER_BONUS = [2.2, 1.6, 0.8, 0, -0.8, -1.6];
 
-// Scores every champion you could play in a role.
+// Scores every champion you could play in a role, in win-rate points:
+//  - strength: the champion's win rate in this role at your rank (main.js passes your rank's numbers),
+//    pulled toward 50% by 1,000 games;
+//  - you: your own record on it, trusted by its games as measured from your history (personal.trust:
+//    for the first user, champions really differed by about 11 points for them, far more than
+//    counter-picking is worth, so a strong record on a champion counts for a lot);
+//  - comfort: mastery points, for champions you've played outside the games DraftWise has seen.
 // pool: your record per champion in this role [{ championId, games, wins }]
 // mastery: { championId: { points } }; lane: { name: { winRate, tier, play } }
 // champs: [{ key, name, id }]; positions: { key: ['jungle', ...] } (the client's roles per champion)
-function scoreCandidates({ role, pool, mastery, lane, champs, positions }) {
+// trust: { overall, k } from personal.trust (optional).
+function scoreCandidates({ role, pool, mastery, lane, champs, positions, trust = null }) {
   const mine = new Map(pool.map((p) => [p.championId, p]));
   const out = [];
   for (const c of champs) {
@@ -22,10 +29,13 @@ function scoreCandidates({ role, pool, mastery, lane, champs, positions }) {
     const fitsRole = (positions[c.key] || []).includes(role) || (meta && meta.roleRate >= 0.15);
     if (!you && !(points >= 20000 && fitsRole && meta)) continue;
     if (!meta && !(you && you.games >= 3)) continue; // not really played in this role
-    const metaScore = meta ? TIER_BONUS[Math.min(meta.tier, 5)] + (meta.winRate - 0.5) * 50 : -1;
-    const youScore = you ? ((you.wins + 3) / (you.games + 6) - 0.5) * 20 : 0;
-    // Experience counts for a lot: 64k mastery on an S-tier champion beats 35k on a slightly stronger one.
-    const comfort = Math.min(4.5, 2 * Math.log10(1 + points / 5000));
+    const strength = meta ? ((meta.winRate * (meta.play || 0) + 0.5 * 1000) / ((meta.play || 0) + 1000) - 0.5) * 100 : -1;
+    const metaScore = strength;
+    const k = trust && trust.k ? trust.k : 60;
+    const overall = trust && trust.overall != null ? trust.overall : 0.5;
+    const youScore = you ? (you.games / (you.games + k)) * (you.wins / you.games - overall) * 100 : 0;
+    // Experience on the champion beyond the games DraftWise has seen, worth up to 3 points.
+    const comfort = Math.min(3, 1.3 * Math.log10(1 + points / 5000));
     out.push({
       championId: c.key,
       id: c.id,

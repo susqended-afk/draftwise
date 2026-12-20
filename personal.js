@@ -4,7 +4,8 @@
 // keeps adding new ones after you play: the history grows the more you use it. From it:
 //  - your champion pool per role (games, wins),
 //  - your record against each lane opponent (overall and per champion you played),
-//  - the opponents that beat you most (ban suggestions).
+//  - the lane opponents you've lost to most (shown on the profile; too few games each to be ban reasons),
+//  - how much your record on a champion says about you on it (trust, estimate).
 // Stored per account in the app's data folder. Nothing leaves your PC.
 //
 // Plain Node, no Electron: main.js passes in the client connection and the folder.
@@ -164,6 +165,36 @@ function createPersonal(dir) {
     return [...by.values()].map((v) => ({ ...v, winRate: rate(v.wins, v.games), score: wilson(v.wins, v.games) })).sort((a, b) => b.score - a.score || b.games - a.games);
   }
 
+  // How much your own record on a champion says about how you'll do on it, measured from your games:
+  // your results per champion (3+ games) are compared with the spread chance alone would give. The
+  // real part becomes K in games / (games + K): how many games of a champion it takes before your
+  // record there counts as much as your overall win rate. For the first user it was K = 19 (an 11-point
+  // real spread between champions, several times what counter-picking is worth). With too little data
+  // (under 8 champions or 60 games) or no real spread, a cautious K = 60 is used.
+  // Returns { overall, k, measured }.
+  function trust() {
+    const games = all();
+    const n = games.length;
+    const p = n ? games.filter((g) => g.win).length / n : 0.5;
+    const by = new Map();
+    for (const g of games) { const v = by.get(g.champ) || { n: 0, w: 0 }; v.n++; if (g.win) v.w++; by.set(g.champ, v); }
+    const cs = [...by.values()].filter((v) => v.n >= 3);
+    const N = cs.reduce((s, v) => s + v.n, 0);
+    if (cs.length < 8 || N < 60 || p <= 0 || p >= 1) return { overall: p, k: 60, measured: false };
+    const chi = cs.reduce((s, v) => s + (v.w - v.n * p) ** 2 / (v.n * p * (1 - p)), 0);
+    const tau2 = ((chi - cs.length) * p * (1 - p)) / N;
+    if (tau2 <= 0) return { overall: p, k: 60, measured: true };
+    return { overall: p, k: Math.max(10, Math.min(200, Math.round((p * (1 - p)) / tau2))), measured: true };
+  }
+  // Your estimated win rate on a champion: your overall win rate plus as much of your record on it as
+  // its games can be trusted. edge: that minus your overall win rate.
+  function estimate(v, t = trust()) {
+    if (!v || !v.games) return { winRate: t.overall, edge: 0 };
+    const w = v.games / (v.games + t.k);
+    const edge = w * (v.wins / v.games - t.overall);
+    return { winRate: t.overall + edge, edge };
+  }
+
   // Your record against a lane opponent (all your champions, and on a given champion).
   function versus(oppId, champId) {
     const games = all().filter((g) => g.opp === oppId);
@@ -235,7 +266,7 @@ function createPersonal(dir) {
     return { after, late, day, currentLosses: recent ? streak : 0, games: games.length };
   }
 
-  return { load, sync, pool, versus, toughest, summary, all, saveReview, latestReview, needsReview, markNoReview, tilt, reviews };
+  return { load, sync, pool, versus, toughest, summary, all, trust, estimate, saveReview, latestReview, needsReview, markNoReview, tilt, reviews };
 }
 
 module.exports = { createPersonal, roleOf, learnSupportItems, supportItemIds, SUPPORT_ITEMS };

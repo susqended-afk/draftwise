@@ -17,7 +17,9 @@ const crypto = require('crypto');
 const ENDPOINT = 'https://mcp-api.op.gg/mcp';
 const TTL = 6 * 60 * 60 * 1000;
 const ROLE = { top: 'top', jungle: 'jungle', middle: 'mid', bottom: 'adc', utility: 'support' };
-const TIERS = { all: 'All ranks', gold_plus: 'Gold+', platinum_plus: 'Platinum+', emerald_plus: 'Emerald+', diamond_plus: 'Diamond+', master_plus: 'Master+' };
+// No 'all': OP.GG answers a request without a rank with its Emerald+ numbers, so 'All ranks' was
+// Emerald+ under another name.
+const TIERS = { gold_plus: 'Gold+', platinum_plus: 'Platinum+', emerald_plus: 'Emerald+', diamond_plus: 'Diamond+', master_plus: 'Master+' };
 
 // ---- OP.GG's compact answer format ----
 // "class Name: a,b\n...\n\nName(1,"x",[Other(2)])": constructors whose arguments map to the
@@ -216,15 +218,20 @@ class OPGG {
   }
 
   // A champion's numbers in one lane at a rank range: { play, winRate, pickRate, banRate, tier, rank, roleRate }.
+  // OP.GG lists every position the champion is played in, its main one first: the one asked for is
+  // picked by name (taking the first one gave Sion's top numbers in the jungle list). The win rate is
+  // worked out from the exact games and wins, because OP.GG's own figure is rounded to a whole percent.
   async positionStats(champId, role, tier) {
     const pos = ROLE[role];
     if (!pos) return null;
-    const args = { game_mode: 'ranked', champion: opName(this.nameOf(champId)), position: pos, desired_output_fields: ['data.summary.positions[].name', 'data.summary.positions[].stats.{ban_rate,kda,pick_rate,play,role_rate,win_rate}', 'data.summary.positions[].stats.tier_data.{rank,tier}'] };
+    const args = { game_mode: 'ranked', champion: opName(this.nameOf(champId)), position: pos, desired_output_fields: ['data.summary.positions[].name', 'data.summary.positions[].stats.{ban_rate,kda,pick_rate,play,role_rate,win_rate}', 'data.summary.positions[].stats.tier_data.{rank,tier}', 'data.summary.positions[].roles[].stats.{play,role_rate,win,win_rate}'] };
     if (tier && tier !== 'all') args.tier = tier;
     const r = await this.cached('lol_get_champion_analysis', args);
-    const p = (r?.data?.summary?.positions || [])[0];
+    const p = (r?.data?.summary?.positions || []).find((x) => String(x.name || '').toLowerCase() === pos) || null;
     if (!p || !p.stats) return null;
-    return { play: p.stats.play, winRate: p.stats.win_rate, pickRate: p.stats.pick_rate, banRate: p.stats.ban_rate, roleRate: p.stats.role_rate, tier: p.stats.tier_data?.tier ?? 5, rank: p.stats.tier_data?.rank ?? null };
+    const play = (p.roles || []).reduce((n, x) => n + (x.stats?.play || 0), 0);
+    const win = (p.roles || []).reduce((n, x) => n + (x.stats?.win || 0), 0);
+    return { play: play || p.stats.play, winRate: play ? win / play : p.stats.win_rate, pickRate: p.stats.pick_rate, banRate: p.stats.ban_rate, roleRate: p.stats.role_rate, tier: p.stats.tier_data?.tier ?? 5, rank: p.stats.tier_data?.rank ?? null };
   }
 
   // A player's ranked season from their public OP.GG profile: { solo: { wins, losses, tier, division, lp },

@@ -750,7 +750,6 @@ function pickReason(c, ch, kit, opp, oppKit, role) {
     if (kit.shields.length && opp.tags.includes('Assassin')) bits.push(`${/shield/i.test(kit.shields[0]) ? kit.shields[0] : kit.shields[0] + ' shield'} blunts ${opp.name}'s burst`);
     if (kit.heals.length && oppKit.ranged && !kit.ranged) bits.push(`heals back ${opp.name}'s poke`);
   }
-  if (c.fills && c.fills.length) bits.push(`adds ${c.fills.map((n) => NEED_TEXT[n]).join(' and ')} your team lacks`);
   if (c.you) bits.push(`you're ${record(c.you)} on ${ch.name}`);
   return [...bits.slice(0, games ? 2 : 3), games].filter(Boolean).join(' · ');
 }
@@ -961,7 +960,7 @@ async function updateMatchups(p) {
 
   // Everything at once: the first look at a matchup fetches several things from OP.GG.
   const takenKeys = [...p.allies, ...p.enemies].filter((x) => x.champ && x.champ !== p.champ).map((x) => x.champ.key).concat(p.bans.map((c) => c.key));
-  const [mine, lane, m, counters, kits, oppTips, overall, syn, coach, laneList, allyExp, blind, teamC] = await Promise.all([
+  const [mine, lane, m, counters, kits, oppTips, overall, syn, coach, laneList, allyExp, blind, teamC, bans] = await Promise.all([
     api.personalSelect(role, opp ? opp.key : 0, p.champ ? p.champ.key : 0),
     api.metaLane(role).catch(() => ({})),
     opp && p.champ ? api.metaMatchup(p.champ.key, opp.key, role).catch(() => null) : null,
@@ -975,6 +974,7 @@ async function updateMatchups(p) {
     api.allyExperience(p.allies.filter((x) => !x.isMe && x.puuid && x.champ).map((x) => ({ puuid: x.puuid, championId: x.champ.key }))).catch(() => ({})),
     blindMode ? blindFor(role, takenKeys, coachFor(role)) : null,
     p.champ && known.length >= 2 ? api.teamCounters(p.champ.key, role, known.map((e) => e.champ.key)).catch(() => null) : null,
+    !p.locked && ['PLANNING', 'BAN_PICK'].includes(p.timerPhase) ? api.metaBans(role, p.champ ? p.champ.key : 0).catch(() => null) : null,
   ]);
   const coachSet = new Set(coach);
   const lanes = Object.fromEntries(ROLE_LIST.map((r, i) => [r, laneList[i]]));
@@ -1090,7 +1090,10 @@ async function updateMatchups(p) {
       return `<div class="comp-row"><span class="comp-l">${label}</span><div class="comp-bar" title="${Math.round(c.physical)} physical · ${Math.round(c.magic)} magic"><i class="ad" style="width:${ad}%"></i><i class="ap" style="width:${100 - ad}%"></i></div><span class="comp-n">${c.front} <small>frontline</small></span><span class="comp-n">${c.cc} <small>hard CC</small></span></div>`;
     };
     const lean = theirs.n >= 3 ? (theirs.physical >= theirs.n * 0.7 ? 'Enemy is mostly physical: armor is strong against them.' : theirs.magic >= theirs.n * 0.7 ? 'Enemy is mostly magic: magic resist is strong against them.' : '') : '';
-    const meta = needs.length ? `<span class="pill warn">Needs ${needs.map((n) => NEED_TEXT[n]).join(', ')}</span>` : allyChamps.length >= 3 ? '<span class="pill good">Balanced</span>' : '';
+    // No "Needs magic damage" warning: across 7,000+ teammate pairs (patch 16.24) mixing damage types,
+    // having a frontline or adding crowd control showed no measurable effect on wins. The bars stay:
+    // the enemy's damage mix still decides whether armor or magic resist is worth buying.
+    const meta = '';
     teamHtml = `${cardHead('Team check', meta)}<div class="comp-legend"><span class="ad">Physical</span><span class="ap">Magic</span></div>${allyChamps.length ? row('Your team', ours) : ''}${enemyChamps.length ? row('Enemy', theirs) : ''}${lean ? `<div class="note-line"><span class="dot-i"></span>${lean}</div>` : ''}`;
     if (allyChamps.length >= 3 && enemyChamps.length >= 3) {
       const winCond = (comp, champs, ks) => {
@@ -1161,7 +1164,12 @@ async function updateMatchups(p) {
         // main.js counterRow), in points above 50%. Your pool, team needs and their comp only break
         // near-ties: together they add at most 1.5 points.
         const wr = g ? ((g.smoothed != null ? g.smoothed : g.winRate) - 0.5) * 100 : -50;
-        const extras = Math.min(1.5, (you ? Math.max(0, Math.min(0.6, (you.score - 0.35) * 2)) + 0.2 : 0) + (coachSet.has(id) ? 0.3 : 0) + fills.length * 0.25 + compFit * 0.15);
+        // No team-comp bonus: across 7,000+ teammate pairs (patch 16.24) mixing damage types, having a
+        // frontline or adding crowd control showed no measurable effect (+0.04 +/- 0.07 points).
+        // Plus how you do on the champion (personal.estimate: your record on it, trusted by its games as
+        // measured from your own history): for the first user, champions differed by about 11 points for
+        // them, several times what a counter is worth.
+        const extras = (you && you.est ? you.est.edge * 100 : 0) + (coachSet.has(id) ? 0.3 : 0);
         return { id, g, you, score: wr + extras, fills, pool: coachSet.has(id) };
       }).filter((c) => byKey.get(c.id) && !unavailable.has(c.id) && c.g);
       // Only picks that win the matchup are counters: 50%+ in its games (100+) and an estimated real
@@ -1199,7 +1207,7 @@ async function updateMatchups(p) {
           if (eMR >= 0.65 && ctags.includes('Tank')) fit += 0.015;
           return fit;
         })() : 0;
-        return { id: b.championId, blind: b, you, fills, pool: coachSet.has(b.championId) || b.pool, score: b.fieldWinRate + compFit };
+        return { id: b.championId, blind: b, you, fills, pool: coachSet.has(b.championId) || b.pool, score: b.fieldWinRate + (you && you.est ? you.est.edge : 0) };
       });
     } else {
       const cands = Object.entries(lane).filter(([, v]) => v.tier <= 2 && !v.rip).sort((a, b) => a[1].tier - b[1].tier || b[1].winRate - a[1].winRate).slice(0, 15).map(([k]) => Number(k));
@@ -1219,7 +1227,8 @@ async function updateMatchups(p) {
           if (eMR >= 0.65 && ctags.includes('Tank')) b += 1.5;
           return b;
         })() : 0;
-        const score = (l ? (3 - l.tier) * 20 + (l.winRate - 0.5) * 50 : -4) + (you ? (you.score - 0.35) * 8 + 1 : 0) + (coachSet.has(id) ? 1.5 : 0) + fills.length * 1.2 + compFit;
+        // Strength in this role (pulled toward 50% by 1,000 games) plus how you do on it, in win-rate points.
+        const score = (l ? ((l.winRate * (l.play || 0) + 0.5 * 1000) / ((l.play || 0) + 1000) - 0.5) * 100 : -4) + (you && you.est ? you.est.edge * 100 : 0) + (coachSet.has(id) ? 0.3 : 0);
         return { id, l, you, score, fills, pool: coachSet.has(id) };
       }).filter((c) => byKey.get(c.id) && !unavailable.has(c.id)).sort((a, b) => b.score - a.score).slice(0, 5);
     }
@@ -1241,7 +1250,7 @@ async function updateMatchups(p) {
           if (enemyComp.front >= 3 && ct.includes('Mage')) return 'poke threatens their frontline';
           return '';
         })();
-        const fullReason = [reason, compNote].filter(Boolean).join(' · ');
+        const fullReason = reason; // comp notes left out: no measurable effect (see the counter ranking above)
         const tags = [c.pool ? '<span class="mu-pool">pool</span>' : '', c.you ? `<span class="tag-sub">you ${record(c.you)}</span>` : '', ''].filter(Boolean).join('');
         const tip = [c.g && opp ? `${pctText(c.g.winRate)} win rate vs ${opp.name} over ${c.g.games.toLocaleString('en-US')} games; estimated real win rate ${pctText(c.g.smoothed)} once luck is taken out` : '', c.l ? `${pctText(c.l.winRate)} win rate, ${(c.l.pickRate * 100).toFixed(0)}% pick rate this patch` : '', c.you ? `You: ${record(c.you)} on ${ch.name}` : ''].filter(Boolean).join(' · ');
         const wr = c.safe ? c.safe.exp : c.g ? c.g.winRate : c.blind ? c.blind.fieldWinRate : c.l ? c.l.winRate : null;
@@ -1282,59 +1291,41 @@ async function updateMatchups(p) {
     const candKits = ids.length ? await api.kits(ids.map((k) => byKey.get(k).id)).catch(() => ({})) : {};
     if (key !== matchupKey) return;
     const allies = p.allies.filter((x) => !x.isMe && x.champ).map((x) => x.champ);
-    const carries = carryPicks({ ids, lane, counters: opp && !blindMode ? counters : [], opp: opp && !blindMode ? opp : null, enemies: enemyChamps, allies, kits: { ...kits, ...candKits }, pool: mine.pool, coachSet });
+    const carries = carryPicks({ ids, lane, counters: opp && !blindMode ? counters : [], opp: opp && !blindMode ? opp : null, pool: mine.pool, coachSet });
     if (carries.length) {
       const row = (c, i) => {
         const ch = byKey.get(c.id);
         const reasons = c.reasons.slice(0, 3).map((r) => `<span class="cp-why ${r.v >= 0 ? 'up' : 'down'}">${esc(r.text)}</span>`).join('');
-        return `<div class="cp-row${i === 0 ? ' best' : ''}"><img src="${ch.icon}" alt=""><div class="cp-main"><div class="cp-name"><b>${esc(ch.name)}</b>${i === 0 ? '<span class="cp-best">Best carry</span>' : ''}${c.pool ? '<span class="mu-pool">pool</span>' : ''}</div><div class="cp-reasons">${reasons}</div></div><div class="cp-score"><b class="${wrClass(c.chance)}">${Math.round(c.chance * 100)}%</b><small>to win</small></div></div>`;
+        return `<div class="cp-row${i === 0 ? ' best' : ''}"><img src="${ch.icon}" alt=""><div class="cp-main"><div class="cp-name"><b>${esc(ch.name)}</b>${i === 0 ? '<span class="cp-best">Best pick</span>' : ''}${c.pool ? '<span class="mu-pool">pool</span>' : ''}</div><div class="cp-reasons">${reasons}</div></div><div class="cp-score"><b class="${wrClass(c.chance)}">${Math.round(c.chance * 100)}%</b><small>est. win</small></div></div>`;
       };
-      carryHtml = `${cardHead('Carry pick vs their team', `vs ${enemyChamps.length} enemy pick${enemyChamps.length === 1 ? '' : 's'}`)}<div class="cp-list">${carries.slice(0, 4).map(row).join('')}</div>`;
+      carryHtml = `${cardHead('Strongest picks for this game', opp && !blindMode ? `strength + your lane vs ${esc(opp.name)}` : 'strength in your role')}<div class="cp-list">${carries.slice(0, 4).map(row).join('')}</div>`;
     }
   }
 
   // ---- Bans ----
+  // main.js meta:bans: the champions that cost your lane the most games at your rank, and the ones that
+  // beat the champion you're hovering. A ban only pays off in your own lane (anywhere else your teammate
+  // is as likely to get the champion as the enemy), so the list is about your lane.
   let bansHtml = '';
-  const picked = [...p.allies, ...p.enemies].filter((x) => x.champ && !x.intent).length;
-  if (!p.locked && ['PLANNING', 'BAN_PICK'].includes(p.timerPhase) && picked < 3) {
-    const nemesisIds = new Set(mine.toughest.map((t) => t.championId));
-    const nemesisRows = mine.toughest
-      .filter((t) => byKey.get(t.championId) && !unavailable.has(t.championId))
-      .slice(0, 3)
-      .map((t) => `<div class="r-row two">${champCell(byKey.get(t.championId))}<span class="r-why"><span class="ban-tag nemesis-tag">NEMESIS</span> you're ${t.wins}–${t.losses} vs them</span></div>`);
-    const metaBanRows = Object.entries(lane)
-      .filter(([k, v]) => v.tier <= 1 && !nemesisIds.has(Number(k)))
-      .sort((a, b) => b[1].banRate + b[1].winRate - (a[1].banRate + a[1].winRate))
-      .slice(0, 5)
-      .filter(([k]) => byKey.get(Number(k)) && !unavailable.has(Number(k)))
-      .slice(0, Math.max(3, 5 - nemesisRows.length))
-      .map(([k, v]) => `<div class="r-row two">${champCell(byKey.get(Number(k)))}<span class="r-why">${pctSmart(v.winRate)} win · ${(v.banRate * 100).toFixed(0)}% banned</span></div>`);
-    const allBanRows = [...nemesisRows, ...metaBanRows];
-    if (allBanRows.length) bansHtml = `${cardHead('Ban ideas', nemesisRows.length ? 'personal nemesis + OP picks' : 'highest ban + win rates')}<div class="r-list">${allBanRows.join('')}</div>`;
-  }
-  // Counter-bans: protect your intended pick — show during any pre-lock phase
-  if (!p.locked && p.champ) {
-    const weak = (!blindMode && m && m.weak && m.weak.length) ? m.weak : (overall && overall.weak ? overall.weak : []);
-    const cbCands = weak
-      .filter((w) => w.winRate >= 0.53 && byKey.get(w.championId) && !unavailable.has(w.championId))
-      .sort((a, b) => b.winRate - a.winRate)
-      .slice(0, 4);
-    if (cbCands.length) {
-      const cbRows = cbCands.map((w) => {
-        const ch = byKey.get(w.championId);
-        return ch ? `<div class="r-row two">${champCell(ch)}<span class="r-why"><span class="ban-tag cb-tag">COUNTERS YOU</span> <span class="bad-wr">${pctText(w.winRate)} WR vs you</span></span></div>` : '';
-      }).filter(Boolean).join('');
-      if (cbRows) bansHtml += `${cardHead(`Protect your ${esc(p.champ.name)}`, 'these champs beat you — ban them')}<div class="r-list">${cbRows}</div>`;
-    }
+  if (!p.locked && bans && bans.list && bans.list.length) {
+    const rows = bans.list.filter((b) => byKey.get(b.championId) && !unavailable.has(b.championId)).slice(0, 5).map((b) => {
+      const ch = byKey.get(b.championId);
+      const vs = b.vsYou && p.champ ? `<span class="ban-tag cb-tag">BEATS ${esc(p.champ.name.toUpperCase())}</span> ` : '';
+      const tip = `${ch.name}: the enemy ${roleName} in about ${Math.round(b.face * 100)}% of ${bans.rankLabel} games when not banned, and wins ${pctText(b.winRate)} there over ${b.games.toLocaleString('en-US')} games.${b.vsYou ? ` Against ${p.champ.name} it wins ${pctText(b.vsYou.winRate)} over ${b.vsYou.games.toLocaleString('en-US')} games, about ${(b.vsYou.delta * 100).toFixed(1)} points more than the two champions' strength predicts.` : ''} Banning it is worth about ${(b.value * 100).toFixed(2)} win-rate points per game.`;
+      return `<div class="r-row two" title="${esc(tip)}">${champCell(ch)}<span class="r-why">${vs}${pctText(b.winRate)} win · enemy ${esc(roleName)} in ${Math.round(b.face * 100)}% of games</span></div>`;
+    });
+    if (rows.length) bansHtml = `${cardHead('Best bans', `your lane · ${esc(bans.rankLabel)} players`)}<div class="r-list">${rows.join('')}</div><div class="note-line"><span class="dot-i"></span>Bans only pay off in your own lane: anywhere else your teammate is as likely as the enemy to get the champion. Hover a ban for the numbers.</div>`;
   }
 
   // ---- Duo partner ----
   let duoHtml = '';
   if (p.champ && p.locked && syn && syn.list.length) {
     const mate = p.allies.find((x) => !x.isMe && x.position === syn.role && x.champ);
-    const ranked = syn.list.map((s) => ({ ...s, score: (s.winRate * s.games + 0.5 * 300) / (s.games + 300) })).sort((x, y) => y.score - x.score);
+    // Ranked by the estimated win rate with you (main.js meta:synergy): the partner's strength plus the
+    // part of the pair's record the data can trust, which only exists for bot + support and jungle + mid.
+    const ranked = syn.list.map((s) => ({ ...s, score: s.estimate != null ? s.estimate : (s.winRate * s.games + 0.5 * 300) / (s.games + 300) })).sort((x, y) => y.score - x.score);
     const mateRow = mate ? syn.list.find((s) => s.championId === mate.champ.key) : null;
-    const rows = ranked.filter((s) => byKey.get(s.championId) && !unavailable.has(s.championId)).slice(0, 3).map((s) => `<div class="r-row">${champCell(byKey.get(s.championId))}<span class="r-num ${wrClass(s.winRate)}">${pctText(s.winRate)}</span><span class="r-edge">${s.games >= 1000 ? `${(s.games / 1000).toFixed(1)}k` : s.games}</span></div>`).join('');
+    const rows = ranked.filter((s) => byKey.get(s.championId) && !unavailable.has(s.championId)).slice(0, 3).map((s) => `<div class="r-row">${champCell(byKey.get(s.championId))}<span class="r-num ${wrClass(s.score)}" title="Together: ${pctText(s.winRate)} over ${s.games.toLocaleString('en-US')} games. Estimated real win rate with you: ${pctText(s.score)}${syn.trusted && s.synergy != null ? `, of which ${(s.synergy * 100).toFixed(1)} points come from the pairing itself` : ' (pairings in these roles make no measurable difference, so this is the partner\'s own strength)'}.">${pctText(s.score)}</span><span class="r-edge">${s.games >= 1000 ? `${(s.games / 1000).toFixed(1)}k` : s.games}</span></div>`).join('');
     duoHtml = `${cardHead(`Best ${ROLES[syn.role] || syn.role} with ${esc(p.champ.name)}`, mate ? `You + ${esc(mate.champ.name)}: ${mateRow ? `<b class="${wrClass(mateRow.winRate)}">${pctText(mateRow.winRate)}</b>` : 'rare pair'}` : 'win rate · games')}<div class="r-list">${rows}</div>`;
   }
 
@@ -1510,7 +1501,7 @@ function winHtml(w) {
   const m = w.move;
   const move = m ? `<div class="wc-move ${m.tone}"><span class="wc-move-tag">${m.tone === 'go' ? 'Do this' : m.tone === 'warn' ? 'Careful' : 'Plan'}</span><span>${esc(m.text)}</span>${m.gain ? `<b>+${m.gain}%</b>` : ''}</div>` : '';
   const factors = (w.factors || []).map((f) => `<span class="wc-f ${f.pct >= 0 ? 'up' : 'down'}">${esc(f.label)} <b>${f.pct >= 0 ? '+' : ''}${f.pct}%</b></span>`).join('');
-  return `${cardHead('Win chance', 'live')}<div class="wc-top"><div class="wc-num"><b class="${cls}">${pct}%</b><small>to win</small></div>${spark}</div>${move}${factors ? `<div class="wc-factors">${factors}</div>` : ''}`;
+  return `${cardHead('Win chance', 'live')}<div class="wc-top"><div class="wc-num"><b class="${cls}">${pct}%</b><small>est. win</small></div>${spark}</div>${move}${factors ? `<div class="wc-factors">${factors}</div>` : ''}`;
 }
 
 function renderGame(a) {
@@ -1911,7 +1902,7 @@ function personalHtml(mine) {
   const roles = Object.entries(mine.roleCounts || {}).filter(([r]) => ROLES[r]).sort((x, y) => y[1] - x[1]).map(([r, n]) => `${ROLES[r]} ${n}`).join(' · ');
   return `<h3 class="section-title">Your champions <small class="sub" style="margin-left:8px;font-weight:500">from ${mine.games} saved games (${mine.wins}W ${mine.games - mine.wins}L)${roles ? ' · ' + roles : ''}. DraftWise saves every game you play, so this gets sharper over time.</small></h3>
     <div class="mastery">${mine.pool.slice(0, 8).map((x) => champ(x, `${x.wins}W ${x.games - x.wins}L · ${Math.round(x.winRate * 100)}%`)).join('')}</div>
-    ${mine.toughest.length ? `<h3 class="section-title">Lane opponents that beat you</h3><div class="mastery">${mine.toughest.map((x) => champ(x, `you're ${x.wins}-${x.losses} against them`)).join('')}</div>` : ''}`;
+    ${mine.toughest.length ? `<h3 class="section-title">Lane opponents you've lost to</h3><div class="mastery">${mine.toughest.map((x) => champ(x, `you're ${x.wins}-${x.losses} against them`)).join('')}</div><p class="sub">Records this short are mostly luck: across your opponents, results vary no more than chance would make them, so these aren't reasons to ban. Bans in champion select come from how often you'd face a champion in your lane at your rank and how much it wins there.</p>` : ''}`;
 }
 
 // Champion pool coach: a main and two backups per role, and what to drop.
@@ -2310,70 +2301,37 @@ const NEED_TEXT = { magic: 'magic damage', physical: 'physical damage', frontlin
 function fillsNeeds(c, needs, kit) {
   return needs.filter((n) => (n === 'magic' ? damageOf(c, kit) !== 'physical damage' : n === 'physical' ? damageOf(c, kit) !== 'magic damage' : n === 'frontline' ? isFrontline(c) : n === 'cc' ? (kit ? kit.hardCc.length >= 2 : c.tags.includes('Tank') || c.tags.includes('Support')) : false));
 }
-// Ranks candidate picks by how well they beat the enemy team as a whole. Points are roughly
-// win-rate percentage points: lane matchup, strength this patch, your own record, and how the kit
-// lines up against all the enemy champions and what your team is missing.
-function carryPicks({ ids, lane, counters, opp, enemies, allies, kits, pool, coachSet }) {
-  const has = (c, t) => (c.tags || []).includes(t);
-  const squishy = enemies.filter((c) => !has(c, 'Tank') && c.info.defense <= 4);
-  const tanky = enemies.filter((c) => has(c, 'Tank') || c.info.defense >= 7);
-  const divers = enemies.filter((c) => has(c, 'Assassin'));
-  const carries = enemies.filter((c) => has(c, 'Marksman') || (has(c, 'Mage') && c.info.defense <= 3));
-  const ranged = enemies.filter((c) => kits[c.id] ? kits[c.id].ranged : c.stats?.attackrange > 325);
-  const enemyComp = compOf(enemies, kits);
-  const enemyCc = enemyComp.cc;
-  const physShare = enemyComp.n ? enemyComp.physical / enemyComp.n : 0.5;
-  const allyComp = compOf(allies, kits);
-  const needs = allyComp.n >= 2 ? teamNeeds({ ...allyComp, n: Math.max(3, allyComp.n) }) : [];
+// Ranks candidate picks for this game by what the data supports (patch 16.24 research):
+//  - champion strength in your role this patch,
+//  - the lane matchup when the opponent is known: the estimated real win rate (main.js counterRow:
+//    both champions' strength plus as much of the matchup's own record as its games can be trusted),
+//  - your own record on the champion, as a small tie-break.
+// "chance" is that estimated win rate. Kit-against-their-team rules (+2 for a marksman against two
+// tanks and the like) and "your team needs magic damage" were taken out: across 7,000+ teammate pairs,
+// damage mix, frontline and crowd control showed no measurable effect on wins (+0.04 +/- 0.07 points),
+// and cross-team pairings outside the lane have no data to test them on.
+function carryPicks({ ids, lane, counters, opp, pool, coachSet }) {
   const byCounter = new Map(counters.map((c) => [c.championId, c]));
   const byPool = new Map(pool.map((y) => [y.championId, y]));
-  const cap = (v, m) => Math.max(-m, Math.min(m, v));
-  const names = (list) => list.slice(0, 3).map((c) => c.name).join(', ');
   return ids.map((id) => {
     const c = byKey.get(id);
-    const k = kits[c.id];
+    if (!c) return null;
     const reasons = [];
-    const add = (v, text) => { if (v) reasons.push({ v, text }); };
     const l = lane[id];
-    if (l) add(cap((l.winRate - 0.5) * 80, 3), `${TIER_NAMES[Math.min(l.tier, 5)]} tier this patch`);
-    const g = byCounter.get(id);
-    if (opp && g) {
-      const edge = ((g.smoothed != null ? g.smoothed : g.winRate) - 0.5) * 100;
-      if (Math.abs(edge) >= 0.5) add(cap(edge * 1.5, 6), edge > 0 ? `Beats ${opp.name} (${pctText(g.winRate)})` : `Loses to ${opp.name} (${pctText(g.winRate)})`);
-    }
+    const g = opp ? byCounter.get(id) : null;
+    // Lane win rates pulled toward 50% by 1,000 games, so a rare pick's lucky record doesn't count.
+    const strength = l ? (l.winRate * (l.play || 0) + 0.5 * 1000) / ((l.play || 0) + 1000) : 0.5;
+    let chance = g && g.smoothed != null ? g.smoothed : strength;
+    if (l) reasons.push({ v: strength - 0.5, text: `${TIER_NAMES[Math.min(l.tier, 5)]} tier: wins ${pctText(l.winRate)} in this role` });
+    if (g) reasons.push({ v: g.smoothed - 0.5, text: `${g.smoothed >= 0.5 ? 'Favoured' : 'Behind'} vs ${opp.name}: about ${pctText(g.smoothed)} (${g.games.toLocaleString('en-US')} games)` });
     const y = byPool.get(id);
-    if (y && y.games >= 3) add(cap((y.winRate - 0.5) * 20, 4) + (y.games >= 10 ? 1 : 0), `You're ${y.wins}–${y.games - y.wins} on it`);
-    else if (coachSet.has(id)) add(1, 'In your pool');
-    const isMelee = k ? !k.ranged : (c.stats?.attackrange || 0) <= 325;
-    const mobile = has(c, 'Assassin') || (has(c, 'Fighter') && c.info.difficulty >= 5);
-    if (has(c, 'Assassin')) {
-      if (squishy.length >= 3) add(1.5 + (squishy.length - 3), `${squishy.length} squishy targets (${names(squishy)})`);
-      if (tanky.length >= 2) add(-2, `Their ${tanky.length} tanks soak your burst`);
-    }
-    if (has(c, 'Marksman')) {
-      if (tanky.length >= 2) add(2, `Shreds their ${tanky.length} tanks`);
-      if (divers.length >= 2) add(-2, `${names(divers)} dive you`);
-      if (enemyCc >= 7 && !mobile) add(-1, 'Their CC locks down immobile carries');
-    }
-    if (has(c, 'Mage')) {
-      if (tanky.length >= 3) add(-1, 'Hard to burst their frontline');
-      if (squishy.length >= 3 && k && k.hardCc.length) add(1.5, 'Catches their squishy carries');
-    }
-    if (has(c, 'Tank') || (has(c, 'Fighter') && c.info.defense >= 6)) {
-      if (divers.length >= 2) add(1.5, `Survives ${names(divers)}`);
-      if (k && k.hardCc.length >= 2 && carries.length >= 2 && tanky.length <= 1) add(1.5, 'Their carries have no frontline to hide behind');
-      if (physShare >= 0.75 && has(c, 'Tank')) add(1, 'Armor stacking shuts down their all-AD team');
-      if (physShare <= 0.25 && has(c, 'Tank')) add(1, 'Magic resist shuts down their all-AP team');
-    }
-    if (isMelee && !has(c, 'Tank') && ranged.length >= 4) add(-1, 'Gets poked out by their ranged team');
-    if (k && k.heals.length && enemies.filter((e) => kits[e.id] && kits[e.id].hardCc.length >= 2).length <= 1) add(0.5, 'Sustains through their light CC');
-    for (const n of fillsNeeds(c, needs, k)) add(1.5, `Gives your team ${NEED_TEXT[n]}`);
-    const score = reasons.reduce((s, r) => s + r.v, 0);
-    reasons.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
-    return { id, score, chance: Math.max(0.35, Math.min(0.68, 0.5 + score / 100)), reasons, pool: coachSet.has(id) || !!y };
-  }).filter((x) => x.reasons.length).sort((a, b) => b.score - a.score);
+    if (y && y.games >= 3) {
+      reasons.push({ v: y.est ? y.est.edge : y.winRate - 0.5, text: `You're ${y.wins}–${y.games - y.wins} on it${y.est ? `: about ${y.est.edge >= 0 ? '+' : '−'}${Math.abs(y.est.edge * 100).toFixed(1)} for you` : ''}` });
+      chance += y.est ? y.est.edge : 0;
+    } else if (coachSet.has(id)) reasons.push({ v: 0.001, text: 'In your pool' });
+    return { id, score: chance, chance: Math.max(0.35, Math.min(0.65, chance)), reasons, pool: coachSet.has(id) || !!y };
+  }).filter((x) => x && x.reasons.length).sort((a, b) => b.score - a.score);
 }
-
 const compText = (comp) => `${Math.round(comp.physical)} physical · ${Math.round(comp.magic)} magic · ${comp.front} frontline${comp.cc ? ` · ${comp.cc} hard CC` : ''}`;
 
 // ================= Tier list =================
@@ -2387,6 +2345,18 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.46.7',
+    date: 'December 2026',
+    title: 'Bans, Picks And Comps At Your Rank',
+    changes: [
+      { type: 'improve', text: '<b>Bans for your rank and your lane:</b> Emerald+ numbers explain only about a third of champion strength in Bronze, and a ban only gains in your own lane (elsewhere your teammate is as likely to get the champion). Bans are now the champions you\'d most often face in your lane at your rank times how much they win there, plus anything that beats your hovered pick.' },
+      { type: 'improve', text: '<b>Your own champions count:</b> measured from your games, your results differ by champion far more than counter-picking is worth. Counters, Ready picks and pick lists now add your estimated edge on each champion. Short "nemesis" records turned out to be luck and no longer drive bans.' },
+      { type: 'fix', text: '<b>Team-comp rules out of the rankings:</b> across 7,000+ teammate pairs, mixing AP/AD, a frontline or crowd control made no measurable difference. No more points for "your team needs magic damage"; the carry card is now "Strongest picks for this game" with a real estimated win rate.' },
+      { type: 'improve', text: '<b>Duo partners by real synergy:</b> pairings only matter measurably for bot + support (a little for jungle + mid); the partner list ranks by strength plus the trusted part of the pairing.' },
+      { type: 'fix', text: '<b>Tier list:</b> other ranks now show each champion\'s numbers for the chosen role with exact win rates; "All ranks" (really Emerald+) is gone.' },
+    ],
+  },
   {
     version: '0.46.6',
     date: 'December 2026',
@@ -3330,6 +3300,8 @@ function tiltNote() {
 
 // ================= Draft estimate (champion select) =================
 const ROLE_LIST = ['top', 'jungle', 'middle', 'bottom', 'utility'];
+// main.js MATCHUP_TRUST: how far to trust one matchup's own games, per role.
+const MATCHUP_TRUST_UI = { top: 530, jungle: 1730, middle: 680, bottom: 730, utility: 1160 };
 function draftEstimate({ p, role, lanes, roles, m, needs, allyExp }) {
   let lanesEdge = 0;
   let myLane = 0;
@@ -3339,14 +3311,25 @@ function draftEstimate({ p, role, lanes, roles, m, needs, allyExp }) {
     const enemyKey = (roles.find((x) => x.role === r) || {}).key;
     if (ally) known += 1;
     if (enemyKey) known += 1;
-    if (r === role && m && m.winRate != null && m.games >= 100) { myLane = m.winRate - 0.5; continue; }
+    // Your lane: the estimated real matchup win rate, not the raw record (a few hundred games of one
+    // matchup are mostly luck): both champions' strength, plus the matchup's own result trusted by its
+    // games, with the per-role trust measured for counters (main.js MATCHUP_TRUST).
+    if (r === role && m && m.winRate != null && m.games >= 100) {
+      const mineBase = p.champ && lanes[r] ? lanes[r][p.champ.key]?.winRate : null;
+      const oppBase = enemyKey && lanes[r] ? lanes[r][enemyKey]?.winRate : null;
+      const expected = mineBase != null && oppBase != null ? mineBase - oppBase + 0.5 : 0.5;
+      const k = MATCHUP_TRUST_UI[r] || 800;
+      myLane = expected + (m.games / (m.games + k)) * (m.winRate - expected) - 0.5;
+      continue;
+    }
     const aBase = ally && lanes[r] ? lanes[r][ally.champ.key]?.winRate : null;
     const eBase = enemyKey && lanes[r] ? lanes[r][enemyKey]?.winRate : null;
     if (aBase != null) lanesEdge += aBase - 0.5;
     if (eBase != null) lanesEdge -= eBase - 0.5;
   }
-  const NEED_COST = { magic: 0.02, physical: 0.02, frontline: 0.015, cc: 0.01 };
-  const comp = -needs.reduce((n, k) => n + (NEED_COST[k] || 0), 0);
+  // No team-comp penalty: across 7,000+ teammate pairs (patch 16.24) a missing damage type, frontline or
+  // crowd control showed no measurable effect on wins (+0.04 +/- 0.07 points). It used to cost up to 6.5.
+  const comp = 0;
   let exp = 0;
   const expNotes = [];
   for (const a of p.allies) {
@@ -3367,7 +3350,7 @@ function draftCardHtml(est, needs, hasMyLane) {
   const rows = [
     ['Champion strength, other lanes', est.lanesEdge],
     [hasMyLane ? 'Your lane matchup' : 'Your lane (no head-to-head yet)', est.myLane],
-    [needs.length ? `Team comp (missing ${needs.map((n) => NEED_TEXT[n].replace('a ', '')).join(', ')})` : 'Team comp', est.comp],
+    ['Team comp (no measurable effect in the data)', est.comp],
     [est.expNotes.length ? `Teammates (${est.expNotes.join('; ')})` : 'Teammates on their champions', est.exp],
   ];
   const dodgeNote = (() => {
