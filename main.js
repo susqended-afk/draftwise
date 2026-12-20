@@ -7,7 +7,7 @@ const { createPatchDiff } = require('./patchdiff');
 const { winChance } = require('./winchance');
 const { LiveGame } = require('./livegame');
 const { prepareItems, advise, laneOf } = require('./advisor');
-const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list, setItemData } = require('./opgg');
+const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list, setItemData, corePaths, mergeVariants, fixIds } = require('./opgg');
 const { analyzeKit } = require('./kits');
 const { StatsCollector, createQueries, REGION_NAMES, BRACKETS } = require('./stats');
 const { createPersonal, learnSupportItems } = require('./personal');
@@ -443,12 +443,42 @@ function idOfKey(ctx, key) {
 // MIN_CORE_GAMES games, else the champion's overall data this patch, a far bigger sample. Spells,
 // the lane tip and the head-to-head record always come from the matchup.
 const MIN_CORE_GAMES = 60;
+
+// A champion's build paths in a role (opgg.js corePaths), from its matchup guides against the lane's
+// five most played opponents added together: thousands of games where OP.GG's champion analysis
+// gives only its single most played exact core. null when none answer.
+const champPathCache = new Map();
+function champPaths(meId, role) {
+  const key = `${meId}|${role}`;
+  if (champPathCache.has(key)) return champPathCache.get(key);
+  const p = (async () => {
+    const ctx = await getAdvisorCtx();
+    const lane = await opgg.laneMeta(role).catch(() => ({}));
+    const byName = new Map(Object.values(ctx.champs).map((c) => [c.name, c]));
+    const opps = Object.entries(lane).filter(([nm, v]) => !v.rip && byName.get(nm) && byName.get(nm).id !== meId).sort((a, b) => b[1].pickRate - a[1].pickRate).slice(0, 5).map(([nm]) => byName.get(nm).id);
+    const guides = await Promise.all(opps.map((o) => opgg.guide(meId, o, role).catch(() => null)));
+    const paths = corePaths(mergeVariants(guides.filter(Boolean).map((g) => list(g.data.core_items).map((v) => ({ ...v, ids: fixIds(v.ids || []) })))));
+    return paths.length ? paths : null;
+  })().catch(() => null);
+  champPathCache.set(key, p);
+  p.then((r) => { if (!r) champPathCache.delete(key); });
+  return p;
+}
+// An analysis build with the champion's paths as its core (the most played path first).
+function withPaths(b, paths) {
+  if (!b || !paths || !paths.length) return b;
+  const top = paths[0];
+  const slots = { ...b.slots };
+  top.core.forEach((id, i) => { if (i < 3) slots[i + 1] = [{ id, pick: top.share, win: top.win ?? 0, games: top.games }]; });
+  return { ...b, core: top.core, coreGames: top.games, coreWin: top.win, corePick: top.share, paths, slots };
+}
+
 async function matchupData(meId, oppId, role) {
   const g = oppId ? await opgg.guide(meId, oppId, role).catch(() => null) : null;
   const bg = g ? buildFromGuide(g, 'Emerald+', role) : null;
   if (bg && bg.core.length && bg.coreGames >= MIN_CORE_GAMES) return { b: bg, d: g.data, g, source: 'matchup' };
-  const a = await opgg.analysis(meId, role, config.buildTier).catch(() => null);
-  const ba = a ? buildFromAnalysis(a, tierLabel(), role) : null;
+  const [a, paths] = await Promise.all([opgg.analysis(meId, role, config.buildTier).catch(() => null), champPaths(meId, role)]);
+  const ba = a ? withPaths(buildFromAnalysis(a, tierLabel(), role), paths) : null;
   if (ba && ba.core.length) {
     const b = bg ? { ...ba, vs: null, games: bg.games, winRate: bg.winRate, spells: bg.spells, tip: bg.tip, laneAdvantage: bg.laneAdvantage, playStyle: bg.playStyle } : ba;
     return { b, d: a, g, source: 'overall' };
@@ -472,7 +502,8 @@ async function opggBuild(meId, role, oppId) {
       const md = await matchupData(meId, oppId, role);
       if (md && md.b.core.length) return md.b;
     }
-    return buildFromAnalysis(await opgg.analysis(meId, role, config.buildTier).catch(() => null), tierLabel(), role);
+    const [a, paths] = await Promise.all([opgg.analysis(meId, role, config.buildTier).catch(() => null), champPaths(meId, role)]);
+    return withPaths(buildFromAnalysis(a, tierLabel(), role), paths);
   })().then((b) => {
     builds.set(key, b);
     return b;
@@ -492,7 +523,7 @@ function applyBuildOverride(b, meId, role) {
   const curRole = cleanRole(role);
   if (selRole && curRole && selRole !== curRole) return b;
   if (!selectedBuildCore.core || selectedBuildCore.core.length < 2) return b;
-  return { ...b, core: selectedBuildCore.core };
+  return { ...b, core: selectedBuildCore.core, paths: null }; // your chosen build, not the path-following
 }
 
 ipcMain.handle('build:select', async (_e, champKey, role, core, label) => {
@@ -840,6 +871,7 @@ async function counterPlan(ctx, pickId, oppId, role) {
     starter: b.starter ? { ids: b.starter.ids, games: b.starter.play || 0, winRate: b.starter.play && !b.starter.addedSupportItem ? b.starter.win / b.starter.play : null, supportItemAdded: !!b.starter.addedSupportItem } : null,
     core: { ids: b.core, games: b.coreGames || 0, winRate: b.coreWin, pick: b.corePick || 0 },
     winCore: null, // a better-record core is noise in matchup samples (see meta:matchup)
+    paths: (b.paths || []).slice(0, 3).filter((x, i) => i === 0 || x.share >= 0.08).map((x) => ({ ids: x.core, games: x.games, winRate: x.win, share: x.share })),
     boots: (b.boots || []).filter((x) => ctx.items[x.id]).slice(0, 2).map(opt),
     later: later.sort((x, y) => y.pick - x.pick).slice(0, 4),
     answers: (explain && explain.situational ? explain.situational : []).slice(0, 3).map((r) => ({ id: r.id, why: r.why, data: r.data || '' })),
@@ -1110,7 +1142,7 @@ ipcMain.handle('meta:champion', async (_e, champKey, role) => {
     !tierIsTop ? opgg.analysis(me, role, 'master_plus').catch(() => null) : Promise.resolve(null),
   ]);
   if (!a) return null;
-  const b = buildFromAnalysis(a, tierLabel(), role);
+  const b = withPaths(buildFromAnalysis(a, tierLabel(), role), await champPaths(me, role));
   const bDiamondChamp = aDiamondChamp ? buildFromAnalysis(aDiamondChamp, 'Diamond+', role) : null;
   const bMasterChamp = aMasterChamp ? buildFromAnalysis(aMasterChamp, 'Master+', role) : null;
   const altBuildsChamp = [];
@@ -2068,6 +2100,7 @@ async function checkForNewPatch(force = false) {
       opggRoleRates = null;
       opggRoleRatesFetch = null;
       opgg.clear();
+      champPathCache.clear();
       patchDiff.reset();
       dd.itemData().then(learnSupportItems).catch(() => {});
       await refreshQueries();
@@ -2078,6 +2111,7 @@ async function checkForNewPatch(force = false) {
     // Same patch, but the numbers move every day: lists worked out hours ago are rebuilt on next use.
     if (!changed && Date.now() - cachesSince > CACHE_LIFE) {
       builds.clear();
+      champPathCache.clear();
       blindCache.clear();
       whyCache.clear();
       tierLists.clear();

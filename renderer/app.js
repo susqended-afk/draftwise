@@ -701,7 +701,7 @@ function buildWhyHtml(title, w, m, champKey, role, teamSec = '') {
       const cls = isCurated ? 'alt-build-sec curated' : 'alt-build-sec';
       const typeTag = isCurated
         ? `<span class="ab-type-tag curated">OFF-META</span>`
-        : alt.source === 'win' ? `<span class="ab-type-tag tier">Best record</span>` : `<span class="ab-type-tag tier">HIGH-ELO</span>`;
+        : alt.source === 'path' ? `<span class="ab-type-tag tier">OTHER PATH</span>` : alt.source === 'win' ? `<span class="ab-type-tag tier">Best record</span>` : `<span class="ab-type-tag tier">HIGH-ELO</span>`;
       const labelHtml = `<span class="alt-build-label ${isCurated ? 'curated' : ''}">${esc(alt.label)}</span>`;
       const statHtml = isCurated
         ? (alt.note ? `<span class="alt-build-note">${esc(alt.note)}</span>` : '')
@@ -799,8 +799,9 @@ function planHtml(plan, wk) {
   // Items
   const why = plan.itemWhy || {};
   const start = plan.starter && plan.starter.ids.length ? `<div class="plan-row"><small>Start</small><div class="item-strip">${plan.starter.ids.map((id) => icon(id, why[id] ? `${it(id)?.name}: ${why[id]}` : '')).join('')}</div>${plan.starter.supportItemAdded ? '<span class="bw-games">support item added: everyone in the role starts with it</span>' : wr(plan.starter.winRate, plan.starter.games)}</div>` : '';
-  const core = plan.core.ids.length ? `<div class="plan-row"><small>Core</small><div class="core-path">${plan.core.ids.map((id, i) => `<div class="core-step" title="${esc(why[id] ? `${it(id)?.name}: ${why[id]}` : it(id)?.name || '')}">${icon(id)}<span class="core-num">${i + 1}</span><span class="core-name">${esc(it(id)?.name || '')}</span></div>${i < plan.core.ids.length - 1 ? '<span class="core-arrow">›</span>' : ''}`).join('')}</div>${wr(plan.core.winRate, plan.core.games)}</div>` : '';
-  const winCore = '';
+  const core = plan.core.ids.length ? `<div class="plan-row"><small>Core</small><div class="core-path">${plan.core.ids.map((id, i) => `<div class="core-step" title="${esc(why[id] ? `${it(id)?.name}: ${why[id]}` : it(id)?.name || '')}">${icon(id)}<span class="core-num">${i + 1}</span><span class="core-name">${esc(it(id)?.name || '')}</span></div>${i < plan.core.ids.length - 1 ? '<span class="core-arrow">›</span>' : ''}`).join('')}</div>${plan.paths && plan.paths[0] ? `<span class="plan-stat"><span class="bw-games">path built by ${Math.round(plan.paths[0].share * 100)}% · ${g(plan.paths[0].games)} games</span></span>` : wr(plan.core.winRate, plan.core.games)}</div>` : '';
+  // Other build paths players take: follow the one your first item puts you on.
+  const winCore = (plan.paths || []).slice(1).map((pth) => `<div class="plan-row"><small>Or</small><div class="item-strip">${pth.ids.map((id) => icon(id)).join('')}</div><span class="plan-stat"><span class="bw-games">path built by ${Math.round(pth.share * 100)}% · ${g(pth.games)} games</span></span></div>`).join('');
   const boots = plan.boots.length ? `<div class="plan-row"><small>Boots</small><div class="item-strip">${plan.boots.map((b) => icon(b.id, `${it(b.id)?.name}: ${b.winRate != null ? pctText(b.winRate) + ' win, ' : ''}${g(b.games)} games`)).join('')}</div>${plan.bootsAlt && it(plan.bootsAlt.id) ? `<span class="bw-games">or ${esc(it(plan.bootsAlt.id).name)} ${esc(plan.bootsAlt.why)}</span>` : wr(plan.boots[0].winRate, plan.boots[0].games)}</div>` : '';
   const later = plan.later.length ? `<div class="plan-row"><small>Then</small><div class="item-strip">${plan.later.map((x) => icon(x.id, `${it(x.id)?.name}: item ${x.slot}, built by ${Math.round(x.pick * 100)}%, ${x.winRate != null ? pctText(x.winRate) + ' win, ' : ''}${g(x.games)} games`)).join('')}</div></div>` : '';
   const answers = plan.answers.filter((a) => it(a.id) && a.why).map((a) => `<li>${icon(a.id)} <b>${esc(it(a.id).name)}</b>: ${esc(a.why)}${a.data ? ` <span class="bw-games">${esc(a.data)}</span>` : ''}</li>`).join('');
@@ -2386,6 +2387,17 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.46.6',
+    date: 'December 2026',
+    title: 'Build Paths',
+    changes: [
+      { type: 'fix', text: '<b>Builds as paths, not one exact order:</b> the single three-item build matched only about 17% of a champion\'s players (9% for Kayn). Builds now show the paths players take: the main one matches about half of them, the paths shown together nearly 9 in 10.' },
+      { type: 'fix', text: '<b>The in-game advisor follows your path:</b> once you finish your first item, advice follows players who built the same. Kayn opening Black Cleaver gets Rhaast items, not the Shadow Assassin build.' },
+      { type: 'new', text: '<b>Other paths</b> in every build card and counter plan, with how many players take each.' },
+      { type: 'improve', text: '<b>Bigger samples:</b> when a matchup has few games, the champion\'s paths come from its games against the lane\'s five most played opponents (about 2,000 games for the main path).' },
+    ],
+  },
   {
     version: '0.46.5',
     date: 'December 2026',

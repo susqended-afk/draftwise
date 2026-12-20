@@ -326,9 +326,28 @@ function buildDamage(build, items) {
   return ap * 2 > n ? 'ap' : ad * 2 > n ? 'ad' : null;
 }
 
+// The build path you're on (opgg.js corePaths): the one sharing the most of your finished items,
+// the most played one on a tie. Before your first finished item: none, so the most played path
+// stays. A Kayn who opens Black Cleaver gets the Rhaast path, one who opens Hubris the Shadow
+// Assassin path.
+function choosePath(build, owned, items) {
+  if (!build || !build.paths || build.paths.length < 2) return null;
+  const mine = new Set((owned || []).filter((id) => items[id]?.finished && !items[id].boots));
+  if (!mine.size) return null;
+  let best = null;
+  let bestHits = 0;
+  for (const p of build.paths.slice(0, 8)) {
+    const hits = p.core.filter((id) => mine.has(id)).length;
+    if (hits > bestHits) { best = p; bestHits = hits; }
+  }
+  return best;
+}
+
 function advise(game, { champs, items, pool, kits = {}, stats = null, build = null }) {
   const { players, self } = readPlayers(game, champs);
   if (!self || !self.champ) return null;
+  const onPath = choosePath(build, self.items, items);
+  if (onPath && onPath !== build.paths[0]) build = { ...build, core: onPath.core, coreGames: onPath.games, coreWin: onPath.win, corePick: onPath.share };
   const allies = players.filter((p) => p.team === self.team);
   const enemies = players.filter((p) => p.team !== self.team);
   const myKit = kits[self.champ.id];
@@ -688,4 +707,4 @@ function advise(game, { champs, items, pool, kits = {}, stats = null, build = nu
   };
 }
 
-module.exports = { prepareItems, advise, laneOf, champProfile, damageTypeOf, buyNow, isStarter, SELL_FIRST, buildDamage };
+module.exports = { prepareItems, advise, laneOf, champProfile, damageTypeOf, buyNow, isStarter, SELL_FIRST, buildDamage, choosePath };

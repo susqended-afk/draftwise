@@ -356,6 +356,47 @@ function bestStart(variants) {
   return { starter: all.reduce((a, b) => (b.play > a.play ? b : a)), pet: null, pets: [] };
 }
 
+// Build paths. Players agree on their first two items and branch after that, so one exact
+// three-item order covers few of them (a median of 17% of a champion's players on patch 16.24,
+// under 5% for some): Kayn's most played exact core was 9% of Kayn players, and a Shadow Assassin
+// build, though about as many players take the Rhaast path. Paths group the exact cores by their
+// first two items (in any order); each path's full core is its most played exact core, and its
+// games, win rate and share count every player on the path.
+// variants: OP.GG core_items entries { ids, play, win }. Returns [{ core, games, win, share }],
+// most played path first.
+function corePaths(variants) {
+  const vs = (variants || []).filter((v) => v.ids?.length >= 2 && v.play);
+  if (!vs.length) return [];
+  const total = vs.reduce((n, v) => n + v.play, 0);
+  const groups = new Map();
+  for (const v of vs) {
+    const key = v.ids.slice(0, 2).map(Number).sort((a, b) => a - b).join(',');
+    const g = groups.get(key) || { variants: [], play: 0, win: 0 };
+    g.variants.push(v);
+    g.play += v.play;
+    g.win += v.win || 0;
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.play - a.play).map((g) => {
+    const top = g.variants.reduce((a, b) => (b.play > a.play ? b : a));
+    return { core: top.ids.map(Number), games: g.play, win: g.play ? g.win / g.play : null, share: g.play / total };
+  });
+}
+// Exact cores from several sources (e.g. one champion's guides against several opponents), added up.
+function mergeVariants(lists) {
+  const by = new Map();
+  for (const v of lists.flat()) {
+    if (!v || !v.ids?.length) continue;
+    const ids = v.ids.map(Number);
+    const k = ids.join(',');
+    const m = by.get(k) || { ids, play: 0, win: 0 };
+    m.play += v.play || 0;
+    m.win += v.win || 0;
+    by.set(k, m);
+  }
+  return [...by.values()];
+}
+
 // OP.GG answers some fields with one entry and others with a list of them, most popular first.
 const first = (x) => (Array.isArray(x) ? x[0] || null : x || null);
 const list = (x) => (Array.isArray(x) ? x : x ? [x] : []);
@@ -364,10 +405,11 @@ const list = (x) => (Array.isArray(x) ? x : x ? [x] : []);
 function buildFromGuide(g, tierLabel = 'Emerald+', role = '') {
   const d = g?.data;
   if (!d) return null;
-  // The core is the build most players go for; the one with the best record is offered next to it
-  // when it is a different build.
+  // The core is the most played build path (corePaths): players' first two items, then the third most
+  // of them build. The other paths come along in paths, for the in-game advisor to follow yours.
   const variants = list(d.core_items).filter((v) => v.ids?.length >= 2).map((v) => ({ ...v, ids: fixIds(v.ids) }));
-  const core = mostPlayed(variants);
+  const paths = corePaths(variants);
+  const core = paths.length ? { ids: paths[0].core, play: paths[0].games, win: paths[0].win * paths[0].games, pick_rate: paths[0].share } : mostPlayed(variants);
   const winning = bestCore(variants);
   const popular = core;
   const slots = {};
@@ -389,6 +431,8 @@ function buildFromGuide(g, tierLabel = 'Emerald+', role = '') {
     spells: first(d.summoner_spells),
     gameLengths: d.game_lengths || [],
     corePick: core ? core.pick_rate || 0 : 0,
+    paths,
+    variants,
     winCore: winning && core && winning.ids.join() !== core.ids.join() && winning.play ? { ids: winning.ids, games: winning.play, win: winning.win / winning.play } : null,
     popularCore: null,
     tip: d.opponent_champion_tip || '',
@@ -425,6 +469,9 @@ function buildFromAnalysis(a, tierLabel = 'Emerald+', role = '') {
 }
 
 module.exports.setItemData = setItemData;
+module.exports.corePaths = corePaths;
+module.exports.mergeVariants = mergeVariants;
+module.exports.fixIds = fixIds;
 module.exports.buildFromGuide = buildFromGuide;
 module.exports.bestCore = bestCore;
 module.exports.bestStart = bestStart;

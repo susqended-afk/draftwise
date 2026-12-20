@@ -1,6 +1,12 @@
-# Counter Plans: Runes, Items And Skills For Every Counter
+# Build Paths: Items That Match How You're Actually Building
 
-## New in 0.46.5
+## New in 0.46.6
+- **Builds as paths, not one exact order.** Players agree on their first two items and branch after that, so the single three-item build DraftWise showed matched only about 17% of players for a typical champion (9% for Kayn). Builds now show the paths players take: the main path matches about half of a champion's players, and the paths shown together cover nearly 9 in 10.
+- **The in-game advisor follows your path.** Once you finish your first item, the advice follows players who built the same thing. A Kayn who opens Black Cleaver now gets Rhaast items (Death's Dance next), not the Shadow Assassin build.
+- **Other paths in every build card** and counter plan, with how many players take each.
+- **A much bigger sample when a matchup has few games.** The champion's paths come from its games against the lane's five most played opponents (a median of about 2,000 games for the main path), instead of one narrow build.
+
+## From 0.46.5
 - **A full plan for every counter.** Open any pick under "Counters vs …" and it now shows how to win that exact matchup: the rune page, summoner spells, start, core items in order, boots, what to build next, items that answer the opponent, and skill order. One click imports the runes (and spells, once you're on that champion) or the item set into League.
 - **Runes and items that go together.** Runes and items come from the same games. The rune page is the one most players run in that matchup, never one that wastes a rune on your champion (Manaflow Band without mana, Presence of Mind without mana or energy). The runes card, the imported item set and the in-game advisor all use the same plan.
 - **Counters ranked by their real chances.** We measured every matchup this patch (10,531 pairs): beyond how strong each champion is, the matchup itself is worth only about 1 to 2 win-rate points, and a few hundred games of one matchup are mostly luck. Counters are now ranked by an estimate that combines both champions' strength with as much of the matchup's own result as its games can be trusted. In the jungle, where the opponent matters least, strong champions now rank above lucky matchup records. When nothing is expected to beat a champion, the list says so.
