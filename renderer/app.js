@@ -961,29 +961,17 @@ async function updateMatchups(p) {
       if (k.stealth.length) notes.push('goes invisible: buy Control Wards');
     }
     const tips = [m && m.tip ? m.tip : null, ...oppTips].filter(Boolean).slice(0, 2);
+    // Who is stronger early, mid and late, from both champions' real win rates by game length this
+    // patch (OP.GG). Shown only when that data is there: no guessing from champion classes.
     const spikeBar = (() => {
-      if (!p.champ) return '';
-      const scaleOf = (c, k) => {
-        const t = c ? (c.tags || []) : [];
-        if (t.includes('Marksman')) return 3;
-        if (t.includes('Support')) return k && k.hardCc && k.hardCc.length >= 2 ? 1 : 3;
-        if (t.includes('Mage')) return k && !k.ranged ? 2 : 3;
-        if (t.includes('Assassin')) return 2;
-        if (t.includes('Tank')) return 1;
-        return 2;
-      };
-      const myS = scaleOf(p.champ, kits[p.champ.id]);
-      const oppS = scaleOf(opp, kits[opp.id]);
-      const adv = m && m.laneAdvantage === p.champ.key ? 0.5 : m && m.laneAdvantage === opp.key ? -0.5 : 0;
-      const phases = ['Early', 'Mid', 'Late'].map((ph, i) => {
-        const n = i + 1;
-        const mine = Math.max(0, 3 - Math.abs(myS - n)) + adv;
-        const theirs = Math.max(0, 3 - Math.abs(oppS - n));
-        const who = mine > theirs + 0.35 ? 'you' : theirs > mine + 0.35 ? 'them' : 'even';
-        const cls = who === 'you' ? ' good-wr' : who === 'them' ? ' bad-wr' : '';
-        return `<div class="spike-phase"><span class="sp-label">${ph}</span><span class="sp-who${cls}">${who}</span></div>`;
+      if (!p.champ || !m || !m.scaling || !m.scaling.phases) return '';
+      const LABEL = { early: ['Early', 'under 25 min'], mid: ['Mid', '25–30 min'], late: ['Late', '35 min+'] };
+      const phases = m.scaling.phases.map((ph) => {
+        const cls = ph.who === 'you' ? ' good-wr' : ph.who === 'them' ? ' bad-wr' : '';
+        const tip = `${LABEL[ph.phase][1]}: ${p.champ.name} ${pctText(ph.mine)} win rate, ${opp.name} ${pctText(ph.theirs)}`;
+        return `<div class="spike-phase" title="${esc(tip)}"><span class="sp-label">${LABEL[ph.phase][0]}</span><span class="sp-who${cls}">${ph.who}</span></div>`;
       });
-      return `<div class="sub-head">Power spikes</div><div class="spike-bar">${phases.join('')}</div>`;
+      return `<div class="sub-head" title="Each champion's win rate in games of that length this patch, Emerald+">Power spikes</div><div class="spike-bar">${phases.join('')}</div>`;
     })();
     laneHtml = `${cardHead('Your lane', 'Emerald+ · this patch')}
       <div class="vs-row"><div class="vs-champs">${p.champ ? `<img src="${p.champ.icon}" alt="" title="${esc(p.champ.name)}">` : '<span class="vs-blank"></span>'}<span class="vs-x">vs</span><img src="${opp.icon}" alt="" title="${esc(opp.name)}"><div class="vs-name"><b>${esc(opp.name)}</b><small>${sure ? `Enemy ${roleName}` : `Likely enemy ${roleName}`}</small></div></div>${h2h}</div>
@@ -1003,11 +991,11 @@ async function updateMatchups(p) {
     const who = contested.length ? `<div class="sub-head">Who is their ${esc(roleName)}?${p.champ ? `<span class="who-head-you">${esc(p.champ.name)} wins</span>` : ''}</div><div class="who-list">${whoRows}${openRow}</div><div class="note-line"><span class="dot-i"></span>Their roles are hidden, so this is worked out from how often each of their champions is played in each lane, all five picks together. It firms up with every pick.</div>` : '';
     laneHtml = `${cardHead('Your lane', opp ? `enemy ${esc(roleName)} not confirmed` : `enemy ${esc(roleName)} not picked yet`)}${who || possible}
       ${contested.length && laneOpen < 0.25 ? '' : field.length ? `<div class="sub-head">${contested.length ? 'If their laner isn\'t picked yet' : 'Likely opponents'}</div><div class="likely">${field.map((f) => `<span title="${esc(byKey.get(f.championId).name)}: about ${Math.round(f.chance * 100)}% of ${esc(roleName)} games this patch"><img src="${byKey.get(f.championId).icon}" alt=""><small>${Math.round(f.chance * 100)}%</small></span>`).join('')}</div>` : Object.keys(lane).length ? '<div class="mu-hint">Working out the likely opponents…</div>' : '<div class="mu-hint">Matchup data (OP.GG) can\'t be reached right now, so counters, builds and win rates are missing. Runes from the League client and the team check still work. DraftWise tries again on your next pick.</div>'}
-      ${prep.length || guessPrep ? `<div class="sub-head">Counters ready</div><div class="r-list">${guessPrep ? `<div class="r-row prep"><span class="r-champ"><img src="${opp.icon}" alt=""><span class="r-stack"><span class="r-name"><b>If ${esc(opp.name)} plays ${esc(roleName)}</b></span><small class="r-reason">pick ${esc(byKey.get(guessPrep.championId).name)} (${pctText(guessPrep.winRate)}, ${signed(guessPrep.delta)} above expected)</small></span></span><img class="prep-pick" src="${byKey.get(guessPrep.championId).icon}" alt=""></div>` : ''}${prep.filter((x) => !opp || x.opponent !== opp.key).slice(0, guessPrep ? 2 : 3).map((x) => {
+      ${prep.length || guessPrep ? `<div class="sub-head">Counters ready</div><div class="r-list">${guessPrep ? `<div class="r-row prep"><span class="r-champ"><img src="${opp.icon}" alt=""><span class="r-stack"><span class="r-name"><b>If ${esc(opp.name)} plays ${esc(roleName)}</b></span><small class="r-reason">pick ${esc(byKey.get(guessPrep.championId).name)} (wins ${pctText(guessPrep.winRate)} of ${guessPrep.games.toLocaleString('en-US')} games)</small></span></span><img class="prep-pick" src="${byKey.get(guessPrep.championId).icon}" alt=""></div>` : ''}${prep.filter((x) => !opp || x.opponent !== opp.key).slice(0, guessPrep ? 2 : 3).map((x) => {
         const o = byKey.get(x.opponent);
         const b = byKey.get(x.best.championId);
         const y = x.yours && byKey.get(x.yours.championId);
-        return `<div class="r-row prep"><span class="r-champ"><img src="${o.icon}" alt=""><span class="r-stack"><span class="r-name"><b>If ${esc(o.name)}</b></span><small class="r-reason">pick ${esc(b.name)} (${pctText(x.best.winRate)}, ${signed(x.best.delta)} above expected)${y ? ` · from your pool: ${esc(y.name)} ${pctText(x.yours.winRate)}` : ''}</small></span></span><img class="prep-pick" src="${b.icon}" alt="" title="${esc(b.name)}"></div>`;
+        return `<div class="r-row prep"><span class="r-champ"><img src="${o.icon}" alt=""><span class="r-stack"><span class="r-name"><b>If ${esc(o.name)}</b></span><small class="r-reason">pick ${esc(b.name)} (wins ${pctText(x.best.winRate)} of ${x.best.games.toLocaleString('en-US')} games)${y ? ` · from your pool: ${esc(y.name)} ${pctText(x.yours.winRate)}` : ''}</small></span></span><img class="prep-pick" src="${b.icon}" alt="" title="${esc(b.name)}"></div>`;
       }).join('')}</div>` : ''}`;
   }
   // ---- Team check ----
@@ -1071,6 +1059,7 @@ async function updateMatchups(p) {
   if (!p.locked) {
     const poolBy = new Map(mine.pool.map((y) => [y.championId, y]));
     let list;
+    let noCounter = false; // nothing in the lane wins this matchup on average
     if (opp && !blindMode) {
       const byIdC = new Map(counters.map((c) => [c.championId, c]));
       // Pull top 20 counters so the list is rich even without personal pool
@@ -1092,9 +1081,18 @@ async function updateMatchups(p) {
           if (eMR >= 0.65 && ctags.includes('Tank')) b += 1.5;
           return b;
         })() : 0;
-        const score = (g ? g.delta * 100 + (g.winRate - 0.5) * 30 : -4) + (you ? (you.score - 0.35) * 8 + 1 : 0) + (coachSet.has(id) ? 1.5 : 0) + fills.length * 1.2 + compFit;
-        return { id, g, you, score, fills, pool: coachSet.has(id) };
-      }).filter((c) => byKey.get(c.id) && !unavailable.has(c.id) && c.g).sort((a, b) => b.score - a.score).slice(0, 5);
+        // A counter is ranked by how often it actually beats the opponent (in points above 50%). Your
+        // pool, team needs and their comp only break near-ties: together they add at most 1.5
+        // points, so they can't lift a pick over one that clearly wins the matchup more.
+        const wr = g ? ((g.smoothed != null ? g.smoothed : g.winRate) - 0.5) * 100 : -50;
+        const extras = Math.min(1.5, (you ? Math.max(0, Math.min(0.6, (you.score - 0.35) * 2)) + 0.2 : 0) + (coachSet.has(id) ? 0.3 : 0) + fills.length * 0.25 + compFit * 0.15);
+        return { id, g, you, score: wr + extras, fills, pool: coachSet.has(id) };
+      }).filter((c) => byKey.get(c.id) && !unavailable.has(c.id) && c.g);
+      // Only picks that win the matchup (50%+ over 100+ games) are counters. When nothing does,
+      // show the closest matchups instead and say so in the heading.
+      const winners = list.filter((c) => c.g.winRate >= 0.5);
+      noCounter = !winners.length && list.length > 0;
+      list = (winners.length ? winners : list).sort((a, b) => b.score - a.score).slice(0, 5);
     } else if (contested.length && contested.reduce((n, x) => n + x.p, 0) >= 0.5 && contested.some((x) => x.list.length)) {
       // Their laner is one of a few champions: rank picks by how they do against all of them,
       // weighted by how likely each is, and marked down if any one of them beats the pick.
@@ -1171,8 +1169,8 @@ async function updateMatchups(p) {
         const tags = [c.pool ? '<span class="mu-pool">pool</span>' : '', c.you ? `<span class="tag-sub">you ${record(c.you)}</span>` : '', ''].filter(Boolean).join('');
         const tip = [c.g && opp ? `${pctText(c.g.winRate)} win rate vs ${opp.name} over ${c.g.games.toLocaleString('en-US')} games, ${signed(c.g.delta)} vs expected` : '', c.l ? `${pctText(c.l.winRate)} win rate, ${(c.l.pickRate * 100).toFixed(0)}% pick rate this patch` : '', c.you ? `You: ${record(c.you)} on ${ch.name}` : ''].filter(Boolean).join(' · ');
         const wr = c.safe ? c.safe.exp : c.g ? c.g.winRate : c.blind ? c.blind.fieldWinRate : c.l ? c.l.winRate : null;
-        const edgeCls = c.safe ? (c.safe.worst >= 0.5 ? 'good-wr' : 'bad-wr') : c.g ? (c.g.delta >= 0 ? 'good-wr' : 'bad-wr') : c.blind ? (c.blind.fieldWinRate >= 0.5 ? 'good-wr' : 'bad-wr') : '';
-        const edgeVal = c.safe ? pctText(c.safe.worst) : c.g ? signed(c.g.delta) : c.blind ? signed(c.blind.fieldWinRate - 0.5) : c.l ? `${(c.l.pickRate * 100).toFixed(0)}%` : '';
+        const edgeCls = c.safe ? (c.safe.worst >= 0.5 ? 'good-wr' : 'bad-wr') : c.g ? '' : c.blind ? (c.blind.fieldWinRate >= 0.5 ? 'good-wr' : 'bad-wr') : '';
+        const edgeVal = c.safe ? pctText(c.safe.worst) : c.g ? (c.g.games >= 1000 ? `${(c.g.games / 1000).toFixed(1)}k` : String(c.g.games)) : c.blind ? signed(c.blind.fieldWinRate - 0.5) : c.l ? `${(c.l.pickRate * 100).toFixed(0)}%` : '';
         const rowHtml = `${champCell(ch, `${tierTag(c.id)}${tags ? `<span class="r-tags">${tags}</span>` : ''}`, fullReason)}<span class="r-num ${wr != null ? wrClass(wr) : ''}">${wr != null ? (c.g || c.safe ? pctText(wr) : pctSmart(wr)) : '–'}</span><span class="r-edge ${edgeCls}">${edgeVal}</span>`;
         // Counters open up into the full explanation; blind picks into their results against each likely opponent.
         const counter = !blindMode && opp && c.g;
@@ -1190,9 +1188,9 @@ async function updateMatchups(p) {
       }).join('');
       const blindList = blindMode && list.some((c) => c.blind);
       const safeList = list.some((c) => c.safe);
-      const colHead = safeList ? '<div class="r-cols"><span></span><span title="Win rate across their possible laners, weighted by how likely each one is">Expected</span><span title="Against the worst of those matchups">Worst</span><span></span></div>' : !blindMode ? '<div class="r-cols"><span></span><span>Win rate</span><span title="How much better the pick does against this opponent than both champions\' usual win rates predict">Edge</span><span></span></div>' : blindList0(list) ? '<div class="r-cols"><span></span><span>Win rate</span><span>vs 50%</span><span></span></div>' : '';
+      const colHead = safeList ? '<div class="r-cols"><span></span><span title="Win rate across their possible laners, weighted by how likely each one is">Expected</span><span title="Against the worst of those matchups">Worst</span><span></span></div>' : !blindMode ? '<div class="r-cols"><span></span><span title="How often the pick beats this opponent in their lane, Emerald+ this patch">Win rate</span><span title="Lane games behind that win rate">Games</span><span></span></div>' : blindList0(list) ? '<div class="r-cols"><span></span><span>Win rate</span><span>vs 50%</span><span></span></div>' : '';
       const orNames = contested.filter((x) => x.list && x.list.length).map((x) => x.c.name);
-      picksHtml = `${cardHead(safeList ? `Safe picks into ${esc(orNames.length > 1 ? `${orNames.slice(0, -1).join(', ')} or ${orNames[orNames.length - 1]}` : orNames[0] || '')}` : !blindMode ? `Counters vs ${esc(opp.name)}` : blindList ? 'Best blind picks' : `Strongest ${roleName} picks`, safeList ? 'good whoever takes the lane' : !blindMode ? 'click a pick to see why it works' : blindList ? `click a pick for its matchups` : 'win rate · pick rate')}${colHead}<div class="r-list">${rows}</div>`;
+      picksHtml = `${cardHead(safeList ? `Safe picks into ${esc(orNames.length > 1 ? `${orNames.slice(0, -1).join(', ')} or ${orNames[orNames.length - 1]}` : orNames[0] || '')}` : !blindMode ? (noCounter ? `No sure counter to ${esc(opp.name)}` : `Counters vs ${esc(opp.name)}`) : blindList ? 'Best blind picks' : `Strongest ${roleName} picks`, safeList ? 'good whoever takes the lane' : !blindMode ? (noCounter ? `nothing beats ${esc(opp.name)} on average · closest matchups` : 'click a pick to see why it works') : blindList ? `click a pick for its matchups` : 'win rate · pick rate')}${colHead}<div class="r-list">${rows}</div>`;
     }
   }
 
@@ -1495,7 +1493,7 @@ function renderGame(a) {
     a.threats.shielders && a.threats.shielders.length ? `<span class="chip">Shields: ${esc(a.threats.shielders.slice(0, 3).join(', '))}</span>` : '',
     a.threats.ccCount >= 4 ? `<span class="chip">${a.threats.ccCount} crowd-control abilities</span>` : '',
     a.laneInfo ? `<span class="chip ${a.laneInfo.goldDiff >= 0 ? 'chip-good' : 'chip-bad'}">${a.laneInfo.goldDiff >= 0 ? '+' : ''}${a.laneInfo.goldDiff}g items vs ${esc(lane ? lane.name : 'lane')}</span>` : '',
-    a.matchup && a.matchup.games >= 10 && lane ? `<span class="chip ${a.matchup.delta >= 0 ? 'chip-good' : 'chip-bad'}" title="${pctText(a.matchup.winRate)} over ${a.matchup.games} ranked games">vs ${esc(lane.name)}: ${signed(a.matchup.delta)} vs expected</span>` : '',
+    a.matchup && a.matchup.games >= 10 && lane ? `<span class="chip ${a.matchup.winRate >= 0.5 ? 'chip-good' : 'chip-bad'}" title="Over ${a.matchup.games} ranked games${a.matchup.delta != null ? `, ${signed(a.matchup.delta)} vs what both champions' usual win rates predict` : ''}">vs ${esc(lane.name)}: ${pctText(a.matchup.winRate)} win rate</span>` : '',
     ...(a.tips || []).map((t) => `<span class="chip chip-warn">${esc(t)}</span>`),
   ].join(''));
   // Objective timers: real respawns from the game's event feed when we have it.
@@ -2263,7 +2261,10 @@ function carryPicks({ ids, lane, counters, opp, enemies, allies, kits, pool, coa
     const l = lane[id];
     if (l) add(cap((l.winRate - 0.5) * 80, 3), `${TIER_NAMES[Math.min(l.tier, 5)]} tier this patch`);
     const g = byCounter.get(id);
-    if (opp && g) add(cap(g.delta * 100, 6), g.delta >= 0 ? `Beats ${opp.name} in lane` : `Loses lane to ${opp.name}`);
+    if (opp && g) {
+      const edge = ((g.smoothed != null ? g.smoothed : g.winRate) - 0.5) * 100;
+      if (Math.abs(edge) >= 0.5) add(cap(edge * 1.5, 6), edge > 0 ? `Beats ${opp.name} (${pctText(g.winRate)})` : `Loses to ${opp.name} (${pctText(g.winRate)})`);
+    }
     const y = byPool.get(id);
     if (y && y.games >= 3) add(cap((y.winRate - 0.5) * 20, 4) + (y.games >= 10 ? 1 : 0), `You're ${y.wins}–${y.games - y.wins} on it`);
     else if (coachSet.has(id)) add(1, 'In your pool');
@@ -2310,6 +2311,17 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.46.3',
+    date: 'December 2026',
+    title: 'Counters You Can Trust',
+    changes: [
+      { type: 'fix', text: '<b>Counters now always win the matchup:</b> "Counters vs …" only lists picks that beat that champion in their lane (50%+ over at least 100 Emerald+ games this patch), best first. Before, a pick could show up because it did a little better than expected even while losing, e.g. Kayn at 48.5% into Lillia. Your pool and your team\'s needs now only break near-ties. When nothing beats a champion, the list says so and shows the closest matchups.' },
+      { type: 'improve', text: '<b>Games instead of "Edge":</b> the counter list\'s second column is now how many games the win rate comes from.' },
+      { type: 'fix', text: '<b>Power spikes from real data:</b> Early, Mid and Late come from both champions\' win rates in games of that length this patch (hover for the numbers), not from champion classes. The line under them always agrees with the bar.' },
+      { type: 'fix', text: '<b>Same fix elsewhere:</b> "Counters ready" before their pick, the draft reasons ("Beats …" / "Loses to …") and the in-game matchup chip all show the real win rate.' },
+    ],
+  },
   {
     version: '0.46.2',
     date: 'December 2026',

@@ -640,19 +640,47 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
     altBuilds,
   };
 });
-// Who wins early and who wins late: both champions' win rates by game length, side by side.
+// Who is stronger early, mid and late: both champions' win rates by game length this patch, side
+// by side. OP.GG's game-length rates are each champion's overall ones (the same whoever they face),
+// so this says when each champion is strong, not who wins this particular matchup.
+// Phases: early = games under 25 minutes, mid = 25-30, late = 35-40+.
+// Returns { early, mid, late } (your rate minus theirs), phases [{ phase, mine, theirs, diff, who }]
+// and a sentence that never contradicts the phases.
+const SCALE_EVEN = 0.01;
 function scalingOf(mine, theirs, oppName) {
   const at = (rows, len) => (rows || []).find((r) => r.game_length === len)?.rate;
-  const early = at(mine, 0) != null && at(theirs, 0) != null ? at(mine, 0) - at(theirs, 0) : null;
-  const lateLen = at(mine, 40) != null && at(theirs, 40) != null ? 40 : 35;
-  const late = at(mine, lateLen) != null && at(theirs, lateLen) != null ? at(mine, lateLen) - at(theirs, lateLen) : null;
-  if (early == null || late == null) return null;
-  const shift = late - early;
-  let text = '';
-  if (shift >= 0.025) text = `You out-scale ${oppName}: play safe early, you get stronger after 30 minutes.`;
-  else if (shift <= -0.025) text = `${oppName} out-scales you: press your lead and end before 30 minutes.`;
-  else text = `Even scaling: neither of you falls off.`;
-  return { early, late, text };
+  const avg = (rows, lens) => {
+    const xs = lens.map((l) => at(rows, l)).filter((x) => x != null);
+    return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  };
+  const LENS = { early: [0], mid: [25, 30], late: [35, 40] };
+  const phases = Object.entries(LENS).map(([phase, lens]) => {
+    const m = avg(mine, lens);
+    const t = avg(theirs, lens);
+    if (m == null || t == null) return null;
+    const diff = m - t;
+    return { phase, mine: m, theirs: t, diff, who: diff > SCALE_EVEN ? 'you' : diff < -SCALE_EVEN ? 'them' : 'even' };
+  });
+  if (phases.some((p) => !p)) return null;
+  const [early, mid, late] = phases;
+  const whos = phases.map((p) => p.who);
+  let text;
+  if (whos.every((w) => w === 'them')) {
+    text = `${oppName} wins more games than you at every game length this patch.${late.diff - early.diff >= 0.02 ? ' The gap shrinks the longer the game goes.' : ''}`;
+  } else if (whos.every((w) => w === 'you')) {
+    text = `You win more games than ${oppName} at every game length this patch.${early.diff - late.diff >= 0.02 ? ' Your edge is biggest early: press it.' : ''}`;
+  } else if (late.who === 'you' && early.who !== 'you') {
+    text = `You out-scale ${oppName}: ${early.who === 'them' ? `${oppName} is stronger early, ` : ''}you win more of the games that go past 35 minutes. Play safe early.`;
+  } else if (late.who === 'them' && early.who !== 'them') {
+    text = `${oppName} out-scales you: ${early.who === 'you' ? 'you are stronger early, ' : ''}${oppName} wins more of the games that go past 35 minutes. Press your lead and end early.`;
+  } else if (whos.every((w) => w === 'even')) {
+    text = `Even scaling: you and ${oppName} win about as often at every game length.`;
+  } else {
+    const strong = phases.filter((p) => p.who === 'you').map((p) => p.phase);
+    const weak = phases.filter((p) => p.who === 'them').map((p) => p.phase);
+    text = [strong.length ? `You're stronger ${strong.join(' and ')} game` : '', weak.length ? `${oppName} is stronger ${weak.join(' and ')} game` : ''].filter(Boolean).join('; ') + '.';
+  }
+  return { early: early.diff, mid: mid.diff, late: late.diff, phases, text };
 }
 
 // Duo partners: the champions that win most with yours in the paired role.
@@ -712,14 +740,21 @@ ipcMain.handle('meta:counters', async (_e, oppKey, role, withKey) => {
   const rows = g?.data?.counters || [];
   const oppTotal = rows.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
   const oppBase = oppTotal[0] ? oppTotal[1] / oppTotal[0] : baseByName[ctx.champs[opp].name.toLowerCase()] || 0.5;
-  return rows.filter((r) => r.play >= 100).map((r) => {
-    const winRate = 1 - r.win / r.play; // the pick's win rate against the opponent
-    const smoothed = (r.play - r.win + 50) / (r.play + 100);
-    const base = baseByName[String(r.champion_name).toLowerCase()] ?? 0.5;
-    const expected = base - oppBase + 0.5;
-    return { championId: r.champion_id, games: r.play, winRate, delta: smoothed - expected, margin: 1.96 * Math.sqrt((winRate * (1 - winRate)) / r.play) };
-  }).sort((a, b) => b.delta - a.delta);
+  return rows.filter((r) => r.play >= 100).map((r) => counterRow(r, baseByName, oppBase)).sort(byCounterStrength);
 });
+
+// One row of the opponent's results (OP.GG counts the opponent's wins), turned around to the pick's
+// side. A counter is a pick that actually wins the matchup, so picks are ranked by their win rate
+// against the opponent, pulled toward 50% by 100 games' worth so a lucky small sample can't top the
+// list. delta (how much better than both champions' usual win rates predict) is kept as extra
+// information only: a pick can beat expectations and still lose the matchup.
+function counterRow(r, baseByName, oppBase) {
+  const winRate = 1 - r.win / r.play;
+  const smoothed = (r.play - r.win + 50) / (r.play + 100);
+  const base = baseByName[String(r.champion_name).toLowerCase()] ?? 0.5;
+  return { championId: r.champion_id, games: r.play, winRate, smoothed, delta: smoothed - (base - oppBase + 0.5), margin: 1.96 * Math.sqrt((winRate * (1 - winRate)) / r.play), wins: winRate >= 0.5 };
+}
+const byCounterStrength = (a, b) => b.smoothed - a.smoothed || b.games - a.games;
 
 // Why a pick counters a lane opponent, in plain sentences. Every line comes from something
 // checkable: the head-to-head record, who OP.GG gives the lane to, both champions' win rates by
@@ -755,16 +790,21 @@ async function counterWhy(pickKey, oppKey, role, delta) {
     const how = []; // how to play it
 
     if (winRate != null && games >= 100) {
-      const more = edge != null && edge >= 0.01 ? ` That is ${(edge * 100).toFixed(1)} points more than the two champions' usual win rates predict, so the edge comes from this matchup and not just from ${pick.name} being strong.` : '';
-      why.push({ kind: 'record', text: `${pick.name} wins ${pct(winRate)} of ${games.toLocaleString('en-US')} Emerald+ lane games against ${opp.name}.${more}` });
+      if (winRate >= 0.5) {
+        const more = edge != null && edge >= 0.01 ? ` That is ${(edge * 100).toFixed(1)} points more than the two champions' usual win rates predict, so the edge comes from this matchup and not just from ${pick.name} being strong.` : '';
+        why.push({ kind: 'record', text: `${pick.name} wins ${pct(winRate)} of ${games.toLocaleString('en-US')} Emerald+ lane games against ${opp.name}.${more}` });
+      } else {
+        watch.unshift({ kind: 'record', text: `${pick.name} wins only ${pct(winRate)} of ${games.toLocaleString('en-US')} Emerald+ lane games against ${opp.name}, so it is not a counter: ${opp.name} wins this matchup more often.` });
+      }
     }
     const adv = String(d.lane_advantage_champion || '').toLowerCase();
     if (adv === pick.name.toLowerCase()) why.push({ kind: 'lane', text: `${pick.name} has the lane advantage${d.recommended_play_style ? `. The recommended way to play it: ${d.recommended_play_style}.` : '.'}` });
-    else if (adv === opp.name.toLowerCase()) watch.push({ kind: 'lane', text: `${opp.name} is stronger in the lane itself, so ${pick.name}'s win rate here comes from the rest of the game${d.recommended_play_style ? `. The recommended way to play the lane: ${d.recommended_play_style}.` : '.'}` });
+    else if (adv === opp.name.toLowerCase()) watch.push({ kind: 'lane', text: `${opp.name} is stronger in the lane itself${winRate != null && winRate >= 0.5 ? `, so ${pick.name}'s win rate here comes from the rest of the game` : ''}${d.recommended_play_style ? `. The recommended way to play the lane: ${d.recommended_play_style}.` : '.'}` });
     const sc = scalingOf(d.game_lengths, theirs?.data?.game_lengths, opp.name);
     if (sc) {
-      if (sc.late - sc.early >= 0.025) why.push({ kind: 'scaling', text: `${pick.name} out-scales ${opp.name}: the longer the game, the more the matchup tilts your way.` });
-      else if (sc.late - sc.early <= -0.025) how.push({ kind: 'scaling', text: `${opp.name} out-scales ${pick.name}: use the early lead and close the game before 30 minutes.` });
+      const [e, , l] = sc.phases;
+      if (l.who === 'you' && e.who !== 'you') why.push({ kind: 'scaling', text: `${pick.name} out-scales ${opp.name}: it wins more of the games that go past 35 minutes this patch.` });
+      else if (l.who === 'them' && e.who !== 'them') how.push({ kind: 'scaling', text: `${opp.name} out-scales ${pick.name}: use the early lead and close the game before 35 minutes.` });
     }
 
     // What the two kits do to each other.
@@ -902,12 +942,7 @@ async function countersInto(ctx, oppId, role) {
   const rows = g?.data?.counters || [];
   const oppTotal = rows.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
   const oppBase = oppTotal[0] ? oppTotal[1] / oppTotal[0] : 0.5;
-  return rows.filter((r) => r.play >= 100).map((r) => {
-    const winRate = 1 - r.win / r.play;
-    const smoothed = (r.play - r.win + 50) / (r.play + 100);
-    const base = baseByName[String(r.champion_name).toLowerCase()] ?? 0.5;
-    return { championId: r.champion_id, games: r.play, winRate, delta: smoothed - (base - oppBase + 0.5) };
-  }).sort((a, b) => b.delta - a.delta);
+  return rows.filter((r) => r.play >= 100).map((r) => counterRow(r, baseByName, oppBase)).sort(byCounterStrength);
 }
 const blindCache = new Map();
 ipcMain.handle('meta:blind', async (_e, role, exclude, pool) => {
@@ -955,9 +990,9 @@ ipcMain.handle('meta:blind', async (_e, role, exclude, pool) => {
     // Be ready for the three most likely opponents.
     const prep = (await Promise.all(field.slice(0, 3).map(async (f) => {
       const list = await countersInto(ctx, f.c.id, role).catch(() => []);
-      // A real answer wins the matchup outright (50%+), then by how much more than expected.
-      const best = list.find((c) => !ex.has(c.championId) && c.championId !== f.c.key && c.winRate >= 0.5);
-      const yours = list.find((c) => poolKeys.includes(c.championId) && c.delta > 0 && c.winRate >= 0.5);
+      // A real answer wins the matchup outright (50%+); the list is already ranked by win rate.
+      const best = list.find((c) => !ex.has(c.championId) && c.championId !== f.c.key && c.wins);
+      const yours = list.find((c) => poolKeys.includes(c.championId) && c.wins);
       return { opponent: f.c.key, best: best || null, yours: yours && yours !== best ? yours : null };
     }))).filter((x) => x.best);
     return { field: fieldOut, picks, prep };

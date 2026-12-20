@@ -1,6 +1,12 @@
-# Item Lists Follow Every Patch
+# Counters You Can Trust
 
-## New in 0.46.2
+## New in 0.46.3
+- **Counters now always win the matchup.** "Counters vs …" only lists picks that beat that champion in their lane (50%+ over at least 100 Emerald+ games this patch), best first. Before, a pick could show up because it did a little better than expected even while losing, e.g. Kayn at 48.5% into Lillia. Your pool and your team's needs now only break near-ties. When nothing beats a champion, the list says so and shows the closest matchups.
+- **The counter list shows games instead of "Edge".** The second column is now how many games the win rate comes from.
+- **Power spikes from real data.** Early, Mid and Late come from both champions' win rates in games of that length this patch (hover for the numbers), not from champion classes. The line under them always agrees with the bar.
+- **Fixed the same mix-up elsewhere:** "Counters ready" before their pick, the draft reasons ("Beats …" / "Loses to …") and the in-game matchup chip all show the real win rate.
+
+## From 0.46.2
 - **Starting items from every patch.** When your bag is full, the build advice says which starting item to sell. That list now comes from each patch's item data, so new starters count right away. Doran's Bow and Doran's Helm were missing before and are fixed.
 - **Support items from every patch.** Your match history tells supports from bot laners by the support item. DraftWise now learns that item from each patch's item data, so a new or reworked support item can't make support games show up as bot lane.
 

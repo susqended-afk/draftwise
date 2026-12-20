@@ -275,8 +275,10 @@ function createQueries(d) {
   const measure = (cid, role, oppCid, v) => {
     const winRate = v[1] / v[0];
     const expected = base(cid, role) - base(oppCid, role) + 0.5;
-    return { championId: Number(cid), games: v[0], winRate, delta: smoothed(v, 20) - expected, margin: margin(winRate, v[0]) };
+    return { championId: Number(cid), games: v[0], winRate, smoothed: smoothed(v, 20), delta: smoothed(v, 20) - expected, margin: margin(winRate, v[0]) };
   };
+  // Counters and best/worst matchups go by who actually wins the matchup, not by "better than both
+  // champions' usual win rates predict" (delta): a pick can beat that and still lose the matchup.
 
   // The role a champion is played in most.
   function mainRole(cid) {
@@ -296,20 +298,23 @@ function createQueries(d) {
     const v = d?.matchups?.[cid]?.[role]?.[oppCid];
     return v ? measure(cid, role, oppCid, v) : null;
   }
-  // Real counters to oppCid in this role: picks that beat it by more than their usual strength.
+  // Real counters to oppCid in this role: picks that win the matchup, most often first.
   function countersTo(oppCid, role, min = 15, n = 6) {
     const out = [];
     for (const [cid, roles] of Object.entries(d?.matchups || {})) {
       const v = roles[role]?.[oppCid];
       if (v && v[0] >= min) out.push(measure(cid, role, oppCid, v));
     }
-    return out.sort((a, b) => b.delta - a.delta).slice(0, n);
+    return out.filter((x) => x.winRate >= 0.5).sort((a, b) => b.smoothed - a.smoothed).slice(0, n);
   }
   function matchupsFor(cid, role, min = 15) {
     const all = Object.entries(d?.matchups?.[cid]?.[role] || {})
       .filter(([, v]) => v[0] >= min)
       .map(([opp, v]) => measure(cid, role, opp, v));
-    return { best: [...all].sort((a, b) => b.delta - a.delta).slice(0, 6), worst: [...all].sort((a, b) => a.delta - b.delta).slice(0, 6) };
+    return {
+      best: all.filter((x) => x.winRate >= 0.5).sort((a, b) => b.smoothed - a.smoothed).slice(0, 6),
+      worst: all.filter((x) => x.winRate < 0.5).sort((a, b) => a.smoothed - b.smoothed).slice(0, 6),
+    };
   }
   function itemsFor(cid, role, min = 15, n = 8) {
     const roles = d?.champs?.[cid]?.[role];
