@@ -7,7 +7,7 @@ const { createPatchDiff } = require('./patchdiff');
 const { winChance } = require('./winchance');
 const { LiveGame } = require('./livegame');
 const { prepareItems, advise, laneOf } = require('./advisor');
-const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list } = require('./opgg');
+const { OPGG, TIERS, buildFromGuide, buildFromAnalysis, first, list, setItemData } = require('./opgg');
 const { analyzeKit } = require('./kits');
 const { StatsCollector, createQueries, REGION_NAMES, BRACKETS } = require('./stats');
 const { createPersonal, learnSupportItems } = require('./personal');
@@ -24,7 +24,7 @@ const { createAlerts } = require('./alerts');
 const { DiscordPresence } = require('./discord');
 const { createTFT } = require('./tft');
 const tftPlan = require('./tftplan');
-const { champProfile, damageTypeOf } = require('./advisor');
+const { champProfile, damageTypeOf, buildDamage } = require('./advisor');
 const { gameWindowRect } = require('./gamewindow');
 const { skillPlan, nextSkill } = require('./skills');
 const { previewGame } = require('./preview');
@@ -299,6 +299,8 @@ async function getAdvisorCtx() {
   for (const c of bundle.champions) champs[c.id] = c;
   const { all, pool } = prepareItems(itemJson);
   learnSupportItems(itemJson);
+  setItemData(itemJson); // OP.GG builds: buyable forms of upgraded items, the support start item
+  builds.clear(); // builds read before the item data was in are read again
   advisorCtx = { champs, items: all, pool, kits: {}, stats: queries };
   return advisorCtx;
 }
@@ -441,10 +443,10 @@ async function opggBuild(meId, role, oppId) {
   const p = (async () => {
     if (oppId) {
       const g = await opgg.guide(meId, oppId, role).catch(() => null);
-      const b = g ? buildFromGuide(g, 'Emerald+') : null;
+      const b = g ? buildFromGuide(g, 'Emerald+', role) : null;
       if (b && b.core.length) return b;
     }
-    return buildFromAnalysis(await opgg.analysis(meId, role, config.buildTier).catch(() => null), tierLabel());
+    return buildFromAnalysis(await opgg.analysis(meId, role, config.buildTier).catch(() => null), tierLabel(), role);
   })().then((b) => {
     builds.set(key, b);
     return b;
@@ -596,9 +598,9 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
     opgg.analysis(me, role, 'master_plus').catch(() => null),
   ]);
   if (!g) return null;
-  const b = buildFromGuide(g, 'Emerald+');
-  const bDiamond = aDiamond ? buildFromAnalysis(aDiamond, 'Diamond+') : null;
-  const bMaster = aMaster ? buildFromAnalysis(aMaster, 'Master+') : null;
+  const b = buildFromGuide(g, 'Emerald+', role);
+  const bDiamond = aDiamond ? buildFromAnalysis(aDiamond, 'Diamond+', role) : null;
+  const bMaster = aMaster ? buildFromAnalysis(aMaster, 'Master+', role) : null;
   const altBuilds = [];
   if (b.winCore) altBuilds.push({ label: 'Highest win rate build', source: 'win', core: b.winCore.ids.slice(0, 3), coreWin: b.winCore.win, coreGames: b.winCore.games });
   if (bDiamond && coreDiffers(bDiamond.core, b.core)) altBuilds.push({ label: 'Diamond+ Build', source: 'tier', core: bDiamond.core.slice(0, 3), coreWin: bDiamond.coreWin, coreGames: bDiamond.coreGames });
@@ -868,8 +870,8 @@ ipcMain.handle('meta:teamCounters', async (_e, champKey, role, enemyKeys) => {
     opgg.analysis(me, role, config.buildTier).catch(() => null),
   ]);
   const foes = facts.filter(Boolean).map((f, i) => ({ ...f, tags: ctx.champs[ids[i]].tags }));
-  const prof = champProfile(ctx.champs[me], mine?.kit || null);
-  const b = buildFromAnalysis(a, tierLabel());
+  const b = buildFromAnalysis(a, tierLabel(), role);
+  const prof = champProfile(ctx.champs[me], mine?.kit || null, buildDamage(b, ctx.items));
   // What players build on this champion, and how it does.
   const built = new Map();
   const seen = (o) => { if (o && o.id && (!built.has(o.id) || o.games > built.get(o.id).games)) built.set(o.id, { win: o.win, games: o.games || 0, pick: o.pick || 0 }); };
@@ -1016,9 +1018,9 @@ ipcMain.handle('meta:champion', async (_e, champKey, role) => {
     !tierIsTop ? opgg.analysis(me, role, 'master_plus').catch(() => null) : Promise.resolve(null),
   ]);
   if (!a) return null;
-  const b = buildFromAnalysis(a, tierLabel());
-  const bDiamondChamp = aDiamondChamp ? buildFromAnalysis(aDiamondChamp, 'Diamond+') : null;
-  const bMasterChamp = aMasterChamp ? buildFromAnalysis(aMasterChamp, 'Master+') : null;
+  const b = buildFromAnalysis(a, tierLabel(), role);
+  const bDiamondChamp = aDiamondChamp ? buildFromAnalysis(aDiamondChamp, 'Diamond+', role) : null;
+  const bMasterChamp = aMasterChamp ? buildFromAnalysis(aMasterChamp, 'Master+', role) : null;
   const altBuildsChamp = [];
   if (bDiamondChamp && coreDiffers(bDiamondChamp.core, b.core)) altBuildsChamp.push({ label: 'Diamond+ Build', source: 'tier', core: bDiamondChamp.core.slice(0, 3), coreWin: bDiamondChamp.coreWin, coreGames: bDiamondChamp.coreGames });
   if (bMasterChamp && coreDiffers(bMasterChamp.core, b.core) && (!altBuildsChamp.length || coreDiffers(bMasterChamp.core, altBuildsChamp[0].core))) altBuildsChamp.push({ label: 'Master+ Build', source: 'tier', core: bMasterChamp.core.slice(0, 3), coreWin: bMasterChamp.coreWin, coreGames: bMasterChamp.coreGames });
@@ -1768,7 +1770,7 @@ ipcMain.handle('plan:game', async () => {
       const g = await opgg.guide(me.id, me.oppId, me.position).catch(() => null);
       const d = g?.data;
       const oppName = ctx.champs[me.oppId].name;
-      const b = g ? buildFromGuide(g, 'Emerald+') : null;
+      const b = g ? buildFromGuide(g, 'Emerald+', cleanRole(me.position)) : null;
       const adv = String(d?.lane_advantage_champion || '').toLowerCase();
       const bits = [b && b.games >= 100 && b.winRate != null ? `${Math.round(b.winRate * 100)}% win rate for your champion here` : '', adv ? (adv === oppName.toLowerCase() ? `${oppName} has the lane advantage, so farm safely early` : 'you have the lane advantage, so push it') : ''].filter(Boolean);
       const short = [b && b.games >= 100 && b.winRate != null ? `${Math.round(b.winRate * 100)}% matchup` : '', adv ? (adv === oppName.toLowerCase() ? `${oppName} wins lane early: farm safely` : 'you win lane early: push') : ''].filter(Boolean);

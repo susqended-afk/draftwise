@@ -1,6 +1,14 @@
-# Counters You Can Trust
+# Builds Checked For Every Champion
 
-## New in 0.46.3
+## New in 0.46.4
+- **Supports start with the support item.** OP.GG's starting items leave out World Atlas, so DraftWise told supports to start with only potions in champion select, in the item set it imports into League and in game. World Atlas is now always part of a support's start.
+- **The right kind of damage in game.** The in-game advisor now takes AP or AD from the build players win with on your champion, not from reading ability texts. It no longer offers AP items to AD Qiyana or Bel'Veth, or AD items to AP Shaco.
+- **Mana items you can buy.** Builds show Winter's Approach, Archangel's Staff, Manamune and Whispering Circlet instead of what they turn into (Fimbulwinter, Seraph's Embrace, Muramana, Diadem of Songs), and the in-game advisor can now suggest them, Stormsurge and Mejai's Soulstealer when players build them.
+- **Upgraded boots count as boots.** Wearing third-tier boots such as Gunmetal Greaves no longer makes the advisor tell you to buy boots.
+- **Ultimate at 6, 11 and 16.** The in-game skill order no longer says to level your ultimate at 12 when the data's sequence puts it a level late.
+- **Off-meta builds fixed.** Builds that named Demonic Embrace (not in the game this patch) use Blackfire Torch, and their notes now describe the idea without made-up numbers.
+
+## From 0.46.3
 - **Counters now always win the matchup.** "Counters vs …" only lists picks that beat that champion in their lane (50%+ over at least 100 Emerald+ games this patch), best first. Before, a pick could show up because it did a little better than expected even while losing, e.g. Kayn at 48.5% into Lillia. Your pool and your team's needs now only break near-ties. When nothing beats a champion, the list says so and shows the closest matchups.
 - **The counter list shows games instead of "Edge".** The second column is now how many games the win rate comes from.
 - **Power spikes from real data.** Early, Mid and Late come from both champions' win rates in games of that length this patch (hover for the numbers), not from champion classes. The line under them always agrees with the bar.

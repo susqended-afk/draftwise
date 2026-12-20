@@ -1,247 +1,249 @@
-// Curated off-meta / high-elo builds per champion.
+// Curated off-meta builds per champion: ideas players use outside the usual build. Unlike every
+// other build in DraftWise these are not from game data, and the app labels them OFF-META.
 // Keys are DDragon champion IDs (e.g. "MasterYi", "MissFortune").
 // Each build: { label, note, itemKeywords: [...] }
-// itemKeywords are substrings of DDragon item names — matched case-insensitively at runtime,
-// so they survive item renames and are never stale beyond removal. Builds with < 2 resolved
-// items are silently skipped. All builds carry 4-5 keywords so even 1 retired item still works.
+// itemKeywords are substrings of DDragon item names, matched case-insensitively at runtime against
+// the items this patch sells. Builds with fewer than 2 resolved items are skipped. Each keyword
+// must name exactly one item: .github/scripts/patch-check.js fails when one matches none or several.
+// Notes say what the build is for, in plain words; they make no claims about numbers or ratios.
 module.exports = {
   // ---- Top Lane ----
   Malphite: [
-    { label: 'Full AP One-Shot', note: 'R from fog of war one-shots 3 squishies — best into pure AD comps, Zhonya baits follow-up',
+    { label: 'Full AP One-Shot', note: 'Unstoppable Force as a burst combo: ability power instead of armor. Best into teams that deal mostly physical damage.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
   Teemo: [
-    { label: 'AP Teemo', note: 'Liandry DoT on every mushroom tick melts tanks — Demonic makes DoT proc even through shields',
-      itemKeywords: ['Liandry', 'Demonic', 'Shadowflame', 'Rabadon', 'Void Staff'] },
-    { label: 'On-Hit Teemo', note: 'Nashor + Rageblade stack blind poison DoTs every hit — shreds tanks with Kraken true damage',
+    { label: 'AP Teemo', note: 'Damage over time from poison and mushrooms, with burn items that are strong against tanks.',
+      itemKeywords: ['Liandry', 'Blackfire Torch', 'Shadowflame', 'Rabadon', 'Void Staff'] },
+    { label: 'On-Hit Teemo', note: 'Attack-speed and on-hit items so every basic attack adds poison and extra damage.',
       itemKeywords: ['Nashor', 'Rageblade', "Wit's End", 'Kraken', 'Terminus'] },
   ],
   Sion: [
-    { label: 'AP Sion', note: 'Fully-charged Q one-shots carries — Cosmic Drive haste lets you throw 3 Qs per fight',
+    { label: 'AP Sion', note: 'Ability power so a charged Decimating Smash bursts carries, instead of the usual tank build.',
       itemKeywords: ['Rod of Ages', 'Cosmic Drive', 'Shadowflame', 'Rabadon', 'Void Staff'] },
   ],
   Volibear: [
-    { label: 'AP Volibear', note: 'Passive heal, W chomp, and ult all scale AP — Malignance shortens ult so it is always up for ganks',
+    { label: 'AP Volibear', note: 'Ability power and haste for more damage from his abilities and more frequent ultimates.',
       itemKeywords: ['Malignance', 'Shadowflame', 'Rabadon', 'Zhonya', 'Void Staff'] },
   ],
   Mordekaiser: [
-    { label: 'Full AP Burst', note: 'Ult + combo one-shots any carry in the isolated realm — Void Staff melts MR stackers',
+    { label: 'Full AP Burst', note: 'Pure damage instead of health items: kill a carry inside Realm of Death before help arrives.',
       itemKeywords: ['Riftmaker', 'Shadowflame', 'Rabadon', 'Zhonya', 'Void Staff'] },
   ],
   Quinn: [
-    { label: 'Lethality Quinn', note: 'E blind + max armor pen shreds any laner — ult lets you roam globally faster than any jungler',
+    { label: 'Lethality Quinn', note: 'Armor penetration for roaming and picking off squishy targets.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Collector', 'Edge of Night'] },
   ],
   Garen: [
-    { label: 'Infinite HP Garen', note: 'Heartsteel stacks into R execute — the more they ignore you the more damage you do',
+    { label: 'Infinite HP Garen', note: 'Stack health and win long fights; good into teams that lack sustained damage.',
       itemKeywords: ['Heartsteel', 'Warmog', 'Titanic Hydra', 'Sunfire', 'Overlord'] },
   ],
   Fiora: [
-    { label: 'Crit Fiora', note: 'IE + Kraken — burst vitals crit for massive chunks, spikes at 2 items harder than any bruiser build',
+    { label: 'Crit Fiora', note: 'Critical strike items for bigger damage in short trades.',
       itemKeywords: ['Infinity Edge', 'Kraken', 'Navori', 'Ravenous Hydra', 'Collector'] },
   ],
   Chogath: [
-    { label: 'AP Cho\'Gath', note: 'Each R stack multiplies AP burst — Shadowflame + Rabadon turns a 6-stack R into a 3000-damage one-shot',
+    { label: 'AP Cho\'Gath', note: 'Ability power for burst from Rupture, Feral Scream and Feast instead of a tank build.',
       itemKeywords: ['Shadowflame', 'Rabadon', 'Void Staff', 'Riftmaker', 'Zhonya'] },
   ],
   Gragas: [
-    { label: 'AP Gragas', note: 'Rocketbelt + E-flash body slam nukes a carry instantly — Zhonya survives the retaliation while barrels tick',
+    { label: 'AP Gragas', note: 'Burst a carry with body slam into barrel, then use Zhonya\'s to survive.',
       itemKeywords: ['Rocketbelt', 'Shadowflame', 'Rabadon', 'Zhonya', 'Void Staff'] },
   ],
   Tryndamere: [
-    { label: 'AP Tryndamere', note: 'E and crits convert to AP damage — Nashor turns every spin into magic burst, unkillable under ult',
+    { label: 'AP Tryndamere', note: 'An unusual ability-power build around Spinning Slash and on-hit magic damage.',
       itemKeywords: ['Riftmaker', 'Nashor', 'Shadowflame', 'Rabadon', 'Void Staff'] },
   ],
   Singed: [
-    { label: 'AP Singed', note: 'Fling + Rylai slow + Liandry DoT makes Singed unkillable while melting tanks — Demonic procs through shields',
-      itemKeywords: ['Rylai', 'Liandry', 'Demonic', 'Shadowflame', 'Cosmic Drive'] },
+    { label: 'AP Singed', note: 'Burn and slow items that make Poison Trail and Mega Adhesive deal more damage over time.',
+      itemKeywords: ['Rylai', 'Liandry', 'Blackfire Torch', 'Shadowflame', 'Cosmic Drive'] },
   ],
   Darius: [
-    { label: 'Lethality Darius', note: '5-stack Hemorrhage + R execute with full armor pen — Hubris stacks per kill to snowball the whole game',
+    { label: 'Lethality Darius', note: 'Armor penetration for faster kills with Noxian Guillotine on squishy teams.',
       itemKeywords: ['Eclipse', 'Serpent', 'Hubris', 'Collector', 'Edge of Night'] },
   ],
   Nasus: [
-    { label: 'AP Nasus', note: 'W slow scales 135% AP and E shreds magic resist — Liandry makes every stacked Q pulse extra DoT damage',
-      itemKeywords: ['Liandry', 'Rylai', 'Demonic', 'Shadowflame', 'Rabadon'] },
+    { label: 'AP Nasus', note: 'Ability power for Wither and Spirit Fire with burn items, instead of stacking Siphoning Strike.',
+      itemKeywords: ['Liandry', 'Rylai', 'Blackfire Torch', 'Shadowflame', 'Rabadon'] },
   ],
 
   // ---- Jungle ----
   MasterYi: [
-    { label: 'Lethality Yi', note: 'Delete carries through armor with max lethality — Hubris stacks per kill so every reset is stronger than the last',
+    { label: 'Lethality Yi', note: 'Armor penetration to kill squishy carries quickly and reset with Alpha Strike.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Hubris', 'Collector', 'Edge of Night'] },
   ],
   Shaco: [
-    { label: 'AP Shaco', note: 'Box 3-sec fear + clone + Lich Bane proc one-shots squishies from stealth with zero counterplay',
+    { label: 'AP Shaco', note: 'Ability power for boxes and Two-Shiv Poison, burst from stealth.',
       itemKeywords: ['Rocketbelt', 'Lich Bane', 'Shadowflame', 'Rabadon', 'Void Staff'] },
   ],
   Hecarim: [
-    { label: 'AP Hecarim', note: 'E damage + R knock-up both scale AP — shock-value one-shot after a speed-ult gank through a wall',
+    { label: 'AP Hecarim', note: 'Ability power for burst on engage instead of the usual bruiser build.',
       itemKeywords: ['Trinity Force', 'Lich Bane', 'Shadowflame', 'Rabadon', 'Void Staff'] },
   ],
   Amumu: [
-    { label: 'AP Amumu', note: 'W percent magic damage + Liandry stacks melt frontliners who never buy MR against a tank',
-      itemKeywords: ['Liandry', 'Rylai', 'Demonic', 'Shadowflame', 'Rabadon'] },
+    { label: 'AP Amumu', note: 'Despair and burn items to melt frontline champions in long fights.',
+      itemKeywords: ['Liandry', 'Rylai', 'Blackfire Torch', 'Shadowflame', 'Rabadon'] },
   ],
   Fiddlesticks: [
-    { label: "Zhonya's Rush", note: "Ult into Zhonya lets the full 1.5-sec fear channel complete uninterrupted — Void Staff ensures MR stacks don't save them",
+    { label: "Zhonya's Rush", note: 'Zhonya\'s early so you survive jumping in with Crowstorm.',
       itemKeywords: ['Zhonya', 'Shadowflame', 'Rabadon', 'Void Staff', 'Luden'] },
   ],
   Warwick: [
-    { label: 'Trinity Force Bruiser', note: 'Sheen Q proc + W lifesteal = unkillable bruiser that bursts squishies — Black Cleaver shreds armor for the team',
+    { label: 'Trinity Force Bruiser', note: 'Bruiser items for duelling and staying alive in fights.',
       itemKeywords: ['Trinity Force', 'Ravenous Hydra', "Sterak's Gage", 'Black Cleaver', 'Sundered Sky'] },
   ],
   Twitch: [
-    { label: 'AP Twitch', note: 'W poison ticks and R barrage both scale 55% AP each — stealth into the backline and barrage melts an entire team',
+    { label: 'AP Twitch', note: 'Ability power for Venom Cask and Contaminate burst instead of attack damage.',
       itemKeywords: ['Luden', 'Rabadon', 'Void Staff', 'Lich Bane', 'Shadowflame'] },
   ],
   Nunu: [
-    { label: 'AP Nunu', note: 'Snowball slow + W chomp scale AP, R channel melts for 3 full seconds — Rylai keeps every target inside the blizzard',
-      itemKeywords: ['Rylai', 'Liandry', 'Rabadon', 'Demonic', 'Void Staff'] },
+    { label: 'AP Nunu', note: 'Ability power for snowball ganks and Absolute Zero damage.',
+      itemKeywords: ['Rylai', 'Liandry', 'Rabadon', 'Blackfire Torch', 'Void Staff'] },
   ],
   Graves: [
-    { label: 'Full Lethality Graves', note: 'All four buckshot pellets with max armor pen — shreds any carry at medium range before they can react',
+    { label: 'Full Lethality Graves', note: 'Armor penetration for burst on squishy targets.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Collector', 'Edge of Night'] },
   ],
   Khazix: [
-    { label: 'Max Lethality Kha\'Zix', note: 'Evolved Q deletes isolated targets with full armor pen — each evolved ability adds 5 bonus lethality on top',
+    { label: 'Max Lethality Kha\'Zix', note: 'All-in armor penetration for killing isolated targets.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Hubris', 'Edge of Night', 'Collector'] },
   ],
   Evelynn: [
-    { label: 'AP Evelynn', note: 'Last Caress executes at 30% HP for 200% damage — Shadowflame passive amplifies charm + W + execute to one-shot any carry',
+    { label: 'AP Evelynn', note: 'Burst ability power for one-shot ganks from stealth.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Zhonya', 'Void Staff'] },
   ],
   Rengar: [
-    { label: 'Lethality Rengar', note: 'Ferocity Q burst from stealth one-shots any ADC — Collector execute procs off the Q hit at under 5% HP',
+    { label: 'Lethality Rengar', note: 'Armor penetration for one-shots out of brush.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Collector', 'Edge of Night'] },
   ],
   Nidalee: [
-    { label: 'AP Nidalee', note: 'Empowered spear on a low-HP target deals 200% bonus damage — Shadowflame passive ensures maximum amplification on every spear hit',
+    { label: 'AP Nidalee', note: 'Ability power for long-range spear poke and cougar-form burst.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
 
   // ---- Mid ----
   Fizz: [
-    { label: 'Trinity + Lich Bane', note: 'Q + Sheen proc + W hybrid burst shreds even armor-stacking tanks better than pure AP',
+    { label: 'Trinity + Lich Bane', note: 'Spellblade items for hybrid burst with basic attacks between abilities.',
       itemKeywords: ['Trinity Force', 'Lich Bane', 'Shadowflame', 'Rabadon', 'Void Staff'] },
   ],
   Leblanc: [
-    { label: 'Lethality LeBlanc', note: 'Armor pen bypasses Banshee and MR stacking — deletes AD carries who itemize any defensive item',
+    { label: 'Lethality LeBlanc', note: 'Attack damage and armor penetration, useful when the enemy stacks magic resist.',
       itemKeywords: ['Eclipse', 'Collector', 'Serpent', 'Edge of Night', 'Youmuu'] },
   ],
   Katarina: [
-    { label: 'AP Burst', note: 'Rocketbelt + Shunpo resets stack Shadowflame procs every reset — every dagger pickup reactivates passive burst',
+    { label: 'AP Burst', note: 'Ability power burst for reset chains in teamfights.',
       itemKeywords: ['Rocketbelt', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
-    { label: 'AD Katarina', note: 'Shunpo scales AD — Eclipse sustain and Profane Hydra cleave make you tanky through every reset chain',
+    { label: 'AD Katarina', note: 'Attack damage and lethality instead of ability power.',
       itemKeywords: ['Eclipse', 'Ravenous Hydra', 'Collector', 'Serpent', 'Edge of Night'] },
   ],
   Sylas: [
-    { label: 'AP Burst Sylas', note: 'Luden proc on Q chain + stolen ult combo melts carries before they process what happened',
+    { label: 'AP Burst Sylas', note: 'Full burst instead of bruiser items, for killing carries with stolen ultimates.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Zhonya', 'Void Staff'] },
   ],
   Zed: [
-    { label: 'Full Lethality', note: 'Max armor pen — ult + combo deletes any carry, Hubris stacks on every kill to snowball the whole game',
+    { label: 'Full Lethality', note: 'Maximum armor penetration for killing carries with Death Mark.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Hubris', 'Collector'] },
   ],
   Malzahar: [
-    { label: 'Tank Shred Malzahar', note: 'DoT pool + Liandry ticks + Rylai + suppress = safely melts tanks while they cannot move or fight back',
-      itemKeywords: ['Liandry', 'Rylai', 'Demonic', 'Shadowflame', 'Void Staff'] },
+    { label: 'Tank Shred Malzahar', note: 'Burn and slow items for damage over time against tanky teams.',
+      itemKeywords: ['Liandry', 'Rylai', 'Blackfire Torch', 'Shadowflame', 'Void Staff'] },
   ],
   Viktor: [
-    { label: 'Rocketbelt Rush', note: 'Rocketbelt burst + E slow = insane kill pressure at 1 item — strongest early spike Viktor path this patch',
+    { label: 'Rocketbelt Rush', note: 'Rocketbelt first for an early dash and kill pressure.',
       itemKeywords: ['Rocketbelt', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
   TwistedFate: [
-    { label: 'AP TF', note: 'Gold Card stun into Q + passive proc one-shots at 2 items — global ult means enemies can never splitpush safely',
+    { label: 'AP TF', note: 'Burst ability power for picks with Gold Card and Destiny.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
   Veigar: [
-    { label: 'One-Shot Veigar', note: 'W cage stun into Q + E + R one-shots any carry at 400 AP — infinite AP stacking means you only get stronger each game',
+    { label: 'One-Shot Veigar', note: 'Pure burst on top of Phenomenal Evil stacks.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
   Talon: [
-    { label: 'Full Lethality Talon', note: 'Fastest roaming assassin — 3-ability combo one-shots any squishy, vanish with W before retaliation lands',
+    { label: 'Full Lethality Talon', note: 'Maximum armor penetration for roaming and picking off squishy targets.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Edge of Night', 'Collector'] },
   ],
   Akali: [
-    { label: 'Lethality Akali', note: 'AD ratio on passive + Q means lethality outdamages pure AP into armor stackers — more consistent 2-item spike',
+    { label: 'Lethality Akali', note: 'Attack damage and armor penetration instead of ability power.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Edge of Night', 'Ravenous Hydra'] },
   ],
   Kassadin: [
-    { label: 'AP Burst Kassadin', note: 'R spam at level 16 is unstoppable — every blink procs Lich Bane, Rabadon doubles the output across 30 charges per fight',
+    { label: 'AP Burst Kassadin', note: 'Burst ability power with Lich Bane for Riftwalk combos.',
       itemKeywords: ['Luden', 'Shadowflame', 'Lich Bane', 'Rabadon', 'Void Staff'] },
   ],
 
   // ---- ADC ----
   MissFortune: [
-    { label: 'Lethality MF', note: 'E + Bullet Time shreds backline through armor — Eclipse sustain keeps you alive long enough to channel the full ult',
+    { label: 'Lethality MF', note: 'Armor penetration for burst with Double Up and Bullet Time.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Serpent', 'Collector', 'Edge of Night'] },
   ],
   Vayne: [
-    { label: 'On-Hit Vayne', note: 'W true damage every 3rd AA plus on-hit = highest DPS vs tanks in the game — Kraken procs true damage too',
+    { label: 'On-Hit Vayne', note: 'Attack-speed and on-hit items for sustained damage against tanks.',
       itemKeywords: ['Kraken', 'Rageblade', "Wit's End", 'Ruined King', 'Terminus'] },
-    { label: 'Lethality Vayne', note: 'True damage + armor pen decimates squishies — stronger early spike than on-hit, Collector executes before W triggers',
+    { label: 'Lethality Vayne', note: 'Armor penetration for faster kills on squishy targets.',
       itemKeywords: ['Eclipse', 'Collector', 'Ravenous Hydra', 'Serpent', 'Youmuu'] },
   ],
   KogMaw: [
-    { label: 'Full On-Hit Kog', note: 'W doubles attack range + triggers on-hit every AA — highest sustained DPS in the game, 4 on-hit procs per second',
+    { label: 'Full On-Hit Kog', note: 'Attack-speed and on-hit items to make the most of Bio-Arcane Barrage.',
       itemKeywords: ['Kraken', 'Rageblade', "Wit's End", 'Ruined King', 'Terminus'] },
-    { label: 'AP Kog (Bot)', note: 'W and R both scale heavily AP — R poke does disgusting damage from 1300 range across the entire map',
-      itemKeywords: ['Luden', 'Rylai', 'Rabadon', 'Void Staff', 'Demonic'] },
+    { label: 'AP Kog (Bot)', note: 'Ability power for long-range Living Artillery poke.',
+      itemKeywords: ['Luden', 'Rylai', 'Rabadon', 'Void Staff', 'Blackfire Torch'] },
   ],
   Ezreal: [
-    { label: 'AP Ezreal', note: 'Q scales 105% AP + Lich Bane proc — long-range burst poke that one-shots squishies from across the map safely',
+    { label: 'AP Ezreal', note: 'Ability power for Mystic Shot and Trueshot Barrage poke.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Lich Bane', 'Void Staff'] },
   ],
   Jinx: [
-    { label: 'Lethality Jinx', note: 'Rockets + armor pen shreds in teamfights — Collector execute triggers off Super Mega Death Rocket at under 5% HP',
+    { label: 'Lethality Jinx', note: 'Armor penetration for rocket and ultimate burst.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Collector', 'Serpent', 'Edge of Night'] },
   ],
   Jhin: [
-    { label: 'Lethality Jhin', note: '4th shot crits naturally — full lethality gives 25% more damage on shots 1-3 and outperforms crit builds before first recall',
+    { label: 'Lethality Jhin', note: 'Armor penetration instead of critical strike, for early burst.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Collector', 'Serpent', 'Edge of Night'] },
   ],
   Tristana: [
-    { label: 'AP Tristana', note: 'E charge explosion scales 100% AP — double bomb with W reset one-shots any carry under any turret at 3 items',
+    { label: 'AP Tristana', note: 'Ability power for Explosive Charge and Buster Shot burst.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
   Xayah: [
-    { label: 'Lethality Xayah', note: 'Feathers return hits all blades with armor pen — five-feather setup deletes any carry without crit RNG variance',
+    { label: 'Lethality Xayah', note: 'Armor penetration for feather burst instead of critical strike.',
       itemKeywords: ['Eclipse', 'Youmuu', 'Collector', 'Serpent', 'Edge of Night'] },
   ],
 
   // ---- Support ----
   Senna: [
-    { label: 'Lethality Senna', note: 'Long-range poke + execute proc — solo carry potential with 700-range autos, strongest 1v9 Senna path in high elo',
+    { label: 'Lethality Senna', note: 'Armor penetration for long-range poke damage.',
       itemKeywords: ['Eclipse', 'Collector', 'Youmuu', 'Serpent', 'Edge of Night'] },
-    { label: 'Crit Senna', note: 'Soul stacking + IE + Statik = infinite scaling DPS — Navori reduces ult cooldown so you Q every 10 seconds late game',
+    { label: 'Crit Senna', note: 'Critical strike items for scaling damage, played like a carry.',
       itemKeywords: ['Statik', 'Infinity Edge', 'Kraken', 'Navori', 'Ravenous Hydra'] },
   ],
   Brand: [
-    { label: 'Tank Shred Brand', note: 'Passive + Liandry DoT chain melts percent HP — far better into 3-frontliner comps than burst builds',
-      itemKeywords: ['Liandry', 'Rylai', 'Demonic', 'Shadowflame', 'Void Staff'] },
+    { label: 'Tank Shred Brand', note: 'Burn and slow items for damage over time against tanky teams.',
+      itemKeywords: ['Liandry', 'Rylai', 'Blackfire Torch', 'Shadowflame', 'Void Staff'] },
   ],
   Zyra: [
-    { label: 'Liandry DoT', note: 'Plants + root ensure Liandry ticks constantly — Rylai root means every DoT tick continues uninterrupted',
-      itemKeywords: ['Liandry', 'Rylai', 'Demonic', 'Shadowflame', 'Void Staff'] },
+    { label: 'Liandry DoT', note: 'Burn items that keep ticking while plants and roots hold enemies in place.',
+      itemKeywords: ['Liandry', 'Rylai', 'Blackfire Torch', 'Shadowflame', 'Void Staff'] },
   ],
   Lux: [
-    { label: 'Horizon Focus One-Shot', note: 'Horizon passive on bound/slowed targets + Luden = instant 1500-range kills before carry can react or flash',
+    { label: 'Horizon Focus One-Shot', note: 'Long-range burst with Horizon Focus and Luden\'s.',
       itemKeywords: ['Luden', 'Horizon Focus', 'Shadowflame', 'Rabadon', 'Void Staff'] },
   ],
   Blitzcrank: [
-    { label: 'AP Blitzcrank', note: 'W speed + static field silence + Lich Bane — hook into knock-up into empowered AA one-shots any squishy',
+    { label: 'AP Blitzcrank', note: 'Ability power so a hook into Power Fist and Static Field deals real damage.',
       itemKeywords: ['Malignance', 'Lich Bane', 'Shadowflame', 'Rabadon', 'Zhonya'] },
   ],
   Thresh: [
-    { label: 'AP Thresh', note: 'Soul collection scales infinitely — Shadowflame burst turns the support slot into a second AP carry with no build cap',
+    { label: 'AP Thresh', note: 'Ability power for damage from Flay and The Box instead of support items.',
       itemKeywords: ['Shadowflame', 'Rabadon', 'Void Staff', 'Luden', 'Zhonya'] },
   ],
   Nami: [
-    { label: 'AP Nami', note: 'Empowered AAs proc Lich Bane after E buff — W heal scales AP massively and Tidal Wave damage is disgusting at 500 AP',
+    { label: 'AP Nami', note: 'Damage items instead of enchanter items, for poke with bubbles and Tidal Wave.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Lich Bane'] },
   ],
   Seraphine: [
-    { label: 'AP Seraphine', note: 'Double-cast passive turns every ability into AoE — Echo Q + Luden procs delete entire teams from 800 range',
+    { label: 'AP Seraphine', note: 'Damage items for poke and teamfight burst instead of enchanter items.',
       itemKeywords: ['Luden', 'Shadowflame', 'Rabadon', 'Void Staff', 'Zhonya'] },
   ],
 };

@@ -63,6 +63,9 @@ function buildSequence(maxOrder, rMax = 3, start = []) {
   for (let L = 1; L <= 18; L++) {
     let pick = start[L - 1];
     if (!pick || !canLevel(pick, lv[pick], L, rMax)) pick = null;
+    // The ultimate at 6, 11 and 16 even when the data's sequence puts it a level late (OP.GG's
+    // sequences sometimes have R at 12, when two levels came at once).
+    if (rMax === 3 && R_LEVELS.includes(L) && canLevel('R', lv.R, L, rMax)) pick = 'R';
     if (!pick && rMax === 3 && R_LEVELS.includes(L)) pick = 'R';
     if (!pick && L <= 3) pick = maxOrder.find((k) => lv[k] === 0 && canLevel(k, lv[k], L, rMax)); // one point in each early
     if (!pick) pick = maxOrder.find((k) => canLevel(k, lv[k], L, rMax));
@@ -94,7 +97,8 @@ function skillPlan(detail, fromData) {
   const rMax = detail.spells[3]?.maxrank || 3;
   const names = Object.fromEntries(detail.spells.map((s, i) => ['QWER'[i], s.name]));
   if (fromData && fromData.order) {
-    const start = fromData.order.split('');
+    // Only ability letters (Kha'Zix's sequences mark evolutions with "-").
+    const start = fromData.order.replace(/[^QWER]/g, '').split('');
     const maxOrder = maxOrderFrom(start);
     return { source: 'data', games: fromData.games, winRate: fromData.winRate, maxOrder, sequence: buildSequence(maxOrder, rMax, start), rMax, names };
   }

@@ -268,7 +268,43 @@ module.exports = { OPGG, parseCompact, opName, ROLE, TIERS };
 // ---- Builds in the shape the in-game advisor uses ----
 // { source, vs, games, winRate, core: [ids], coreGames, coreWin, boots: [{ id, pick, win }],
 //   slots: { 1..6: [{ id, pick, win }] }, skills: { order, games, winRate }, runes }
-const option = (x) => ({ id: x.ids[0], pick: x.pick_rate || 0, win: x.play ? x.win / x.play : 0, games: x.play || 0 });
+
+// What this patch's items need to read OP.GG's builds right (set from Riot's item.json):
+//  - OP.GG lists items in the form players end the game with. Some can't be bought: Fimbulwinter,
+//    Seraph's Embrace, Muramana and Diadem of Songs are what Winter's Approach, Archangel's Staff,
+//    Manamune and Whispering Circlet turn into. Builds show the item you buy (Riot's specialRecipe).
+//  - OP.GG's starting items leave out the support item (everyone in the role starts with it), so
+//    supports get it added (the Summoner's Rift lane item that pays gold and builds from nothing).
+const ITEMS = { transform: {}, gold: {}, supportStart: null };
+function setItemData(itemJson) {
+  const d = (itemJson && itemJson.data) || {};
+  const transform = {};
+  const gold = {};
+  let supportStart = null;
+  for (const [id, it] of Object.entries(d)) {
+    gold[id] = it.gold?.total || 0;
+    if (it.specialRecipe && !it.gold?.purchasable && d[it.specialRecipe]?.gold?.purchasable) transform[id] = Number(it.specialRecipe);
+    const t = it.tags || [];
+    if (it.maps?.['11'] && Number(id) <= 99999 && it.gold?.purchasable && t.includes('GoldPer') && t.includes('Lane') && !(it.from || []).length) supportStart = Number(id);
+  }
+  ITEMS.transform = transform;
+  ITEMS.gold = gold;
+  ITEMS.supportStart = supportStart;
+}
+const buyable = (id) => ITEMS.transform[id] || Number(id);
+const fixIds = (ids) => [...new Set((ids || []).map(buyable))];
+const option = (x) => ({ id: buyable(x.ids[0]), pick: x.pick_rate || 0, win: x.play ? x.win / x.play : 0, games: x.play || 0 });
+
+// Supports start with the support item; when OP.GG's start doesn't list it, it goes first and
+// potions are dropped until the start fits the 500 starting gold.
+function withSupportItem(starter, role) {
+  const sup = ITEMS.supportStart;
+  if (role !== 'utility' || !sup || !starter || (starter.ids || []).some((id) => id === sup || ITEMS.transform[id] === sup)) return starter;
+  const ids = [sup, ...(starter.ids || [])];
+  const cost = () => ids.reduce((n, id) => n + (ITEMS.gold[id] || 0), 0);
+  while (cost() > 500 && ids.length > 1) ids.pop();
+  return { ...starter, ids, ids_names: undefined, addedSupportItem: true };
+}
 
 // The core build that wins most, not just the most popular one. Each common variant's win rate is
 // pulled toward the most popular build's by 800 games' worth, so a build only wins out on clear
@@ -326,12 +362,13 @@ function bestStart(variants) {
 const first = (x) => (Array.isArray(x) ? x[0] || null : x || null);
 const list = (x) => (Array.isArray(x) ? x : x ? [x] : []);
 
-function buildFromGuide(g, tierLabel = 'Emerald+') {
+// role: our role name ('utility' for support), so a support's start includes the support item.
+function buildFromGuide(g, tierLabel = 'Emerald+', role = '') {
   const d = g?.data;
   if (!d) return null;
   // The core is the build most players go for; the one with the best record is offered next to it
   // when it is a different build.
-  const variants = list(d.core_items).filter((v) => v.ids?.length >= 2);
+  const variants = list(d.core_items).filter((v) => v.ids?.length >= 2).map((v) => ({ ...v, ids: fixIds(v.ids) }));
   const core = mostPlayed(variants);
   const winning = bestCore(variants);
   const popular = core;
@@ -350,7 +387,7 @@ function buildFromGuide(g, tierLabel = 'Emerald+') {
     slots,
     skills: first(d.skills)?.order ? { order: first(d.skills).order.join(''), games: first(d.skills).play, winRate: first(d.skills).play ? first(d.skills).win / first(d.skills).play : 0 } : null,
     runes: first(d.runes),
-    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(list(d.starter_items))),
+    ...(({ starter, pet, pets }) => ({ starter: withSupportItem(starter, role), pet, pets }))(bestStart(list(d.starter_items))),
     spells: first(d.summoner_spells),
     gameLengths: d.game_lengths || [],
     corePick: core ? core.pick_rate || 0 : 0,
@@ -362,9 +399,10 @@ function buildFromGuide(g, tierLabel = 'Emerald+') {
   };
 }
 
-function buildFromAnalysis(a, tierLabel = 'Emerald+') {
+function buildFromAnalysis(a, tierLabel = 'Emerald+', role = '') {
   if (!a) return null;
-  const core = Array.isArray(a.core_items) ? mostPlayed(a.core_items.filter((v) => v.ids?.length >= 2)) : a.core_items;
+  const rawCore = Array.isArray(a.core_items) ? mostPlayed(a.core_items.filter((v) => v.ids?.length >= 2)) : a.core_items;
+  const core = rawCore ? { ...rawCore, ids: fixIds(rawCore.ids) } : null;
   const skills = first(a.skills);
   const boots = list(a.boots);
   const slots = {};
@@ -384,10 +422,11 @@ function buildFromAnalysis(a, tierLabel = 'Emerald+') {
     slots,
     skills: skills?.order ? { order: skills.order.join(''), games: skills.play, winRate: skills.play ? skills.win / skills.play : 0 } : null,
     runes: first(a.runes),
-    ...(({ starter, pet, pets }) => ({ starter, pet, pets }))(bestStart(list(a.starter_items))),
+    ...(({ starter, pet, pets }) => ({ starter: withSupportItem(starter, role), pet, pets }))(bestStart(list(a.starter_items))),
   };
 }
 
+module.exports.setItemData = setItemData;
 module.exports.buildFromGuide = buildFromGuide;
 module.exports.bestCore = bestCore;
 module.exports.bestStart = bestStart;

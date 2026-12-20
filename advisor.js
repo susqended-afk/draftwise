@@ -20,7 +20,8 @@ const HEALERS = new Set([
   'Nasus', 'Gwen', 'Maokai', 'Darius', 'Irelia', 'Samira', 'Viego', 'Belveth', 'Kayn',
 ]);
 const POSITIONS = { TOP: 'top', JUNGLE: 'jungle', MIDDLE: 'middle', BOTTOM: 'bottom', UTILITY: 'utility' };
-const EXCLUDE_TAGS = ['Consumable', 'Trinket', 'Jungle', 'Lane', 'GoldPer'];
+// Lane covers starters and the support item; GoldPer alone is not excluded (Stormsurge has it).
+const EXCLUDE_TAGS = ['Consumable', 'Trinket', 'Jungle', 'Lane'];
 // Starting items and consumables: the first things to sell when the bag is full. These are the
 // ones known when this was written; prepareItems also marks every lane starter in the live patch's
 // item data (isStarter), so starters Riot adds later (Doran's Bow, Doran's Helm...) count too.
@@ -83,8 +84,15 @@ function features(it) {
 function prepareItems(itemJson) {
   const all = {};
   const pool = [];
-  for (const [id, it] of Object.entries(itemJson.data)) {
-    const item = { id: Number(id), name: it.name, gold: it.gold?.total || 0, sell: it.gold?.sell || 0, from: (it.from || []).map(Number), tags: it.tags || [], stats: it.stats || {}, desc: strip(it.description).toLowerCase() };
+  const data = itemJson.data;
+  const buyable = (id) => !!data[id]?.gold?.purchasable && !!data[id]?.maps?.['11'];
+  const isBootsTag = (id) => (data[id]?.tags || []).includes('Boots');
+  for (const [id, it] of Object.entries(data)) {
+    const tags = [...(it.tags || [])];
+    // Third-tier boots (Gunmetal Greaves...) are built from boots but don't carry the Boots tag:
+    // without it, someone wearing them would be told to buy boots again.
+    if (!tags.includes('Boots') && (it.from || []).some(isBootsTag)) tags.push('Boots');
+    const item = { id: Number(id), name: it.name, gold: it.gold?.total || 0, sell: it.gold?.sell || 0, from: (it.from || []).map(Number), tags, stats: it.stats || {}, desc: strip(it.description).toLowerCase() };
     item.feat = features(item);
     item.starter = SELL_FIRST.has(item.id) || (!!it.maps?.['11'] && isStarter(it));
     all[id] = item;
@@ -94,7 +102,11 @@ function prepareItems(itemJson) {
     item.boots = item.tags.includes('Boots');
     if (item.boots) {
       if (!(it.from || []).includes('1001') || item.gold < 900) continue; // tier-2 boots only
-    } else if ((it.into || []).length || item.gold < 2200) continue; // only finished items
+    } else {
+      // Only finished items: nothing buyable builds out of it (Whispering Circlet only turns into
+      // Diadem of Songs), and it isn't a cheap component. Mejai's (1,500) is the cheapest one.
+      if ((it.into || []).some(buyable) || item.gold < 1000) continue;
+    }
     if (pool.some((p) => p.name === item.name)) continue; // some items are listed under two ids
     item.finished = true;
     pool.push(item);
@@ -152,9 +164,13 @@ function damageTypeOf(champ, kit) {
 }
 const apShareOf = (type) => (type === 'magic' ? 0.85 : type === 'physical' ? 0.15 : 0.5);
 
-function champProfile(c, kit) {
-  const type = damageTypeOf(c, kit);
-  const ap = type === 'magic' || (type === 'mixed' && c.info.magic > c.info.attack);
+// buildType: 'ap' or 'ad' when the build players actually win with says so (see buildDamage); it
+// beats the guess from ability texts, which reads "magic damage" on Qiyana or Bel'Veth as AP.
+function champProfile(c, kit, buildType = null) {
+  let type = damageTypeOf(c, kit);
+  if (buildType === 'ap' && type === 'physical') type = 'magic';
+  if (buildType === 'ad' && type === 'magic') type = 'physical';
+  const ap = buildType ? buildType === 'ap' : type === 'magic' || (type === 'mixed' && c.info.magic > c.info.attack);
   const tags = new Set(c.tags);
   const tag = c.tags[0];
   let w;
@@ -294,13 +310,29 @@ function laneOf(game, champs) {
   return { me: self.champ.id, role: self.position, opp: lane && lane.champ ? lane.champ.id : null };
 }
 
+// 'ap' or 'ad' when most of a build's core items give that kind of damage, else null (tank and
+// support cores, or an even mix).
+function buildDamage(build, items) {
+  if (!build || !build.core) return null;
+  let ap = 0;
+  let ad = 0;
+  for (const id of build.core) {
+    const f = items[id]?.feat;
+    if (!f) continue;
+    if (f.ap > 0 && !(f.ad > 0)) ap++;
+    else if ((f.ad > 0 || f.as > 0 || f.crit > 0) && !(f.ap > 0)) ad++;
+  }
+  const n = build.core.length;
+  return ap * 2 > n ? 'ap' : ad * 2 > n ? 'ad' : null;
+}
+
 function advise(game, { champs, items, pool, kits = {}, stats = null, build = null }) {
   const { players, self } = readPlayers(game, champs);
   if (!self || !self.champ) return null;
   const allies = players.filter((p) => p.team === self.team);
   const enemies = players.filter((p) => p.team !== self.team);
   const myKit = kits[self.champ.id];
-  const prof = champProfile(self.champ, myKit);
+  const prof = champProfile(self.champ, myKit, buildDamage(build, items));
   const th = enemyThreats(enemies, items, kits, self.position);
 
   // What this game calls for, on top of what the champion always wants.
@@ -656,4 +688,4 @@ function advise(game, { champs, items, pool, kits = {}, stats = null, build = nu
   };
 }
 
-module.exports = { prepareItems, advise, laneOf, champProfile, damageTypeOf, buyNow, isStarter, SELL_FIRST };
+module.exports = { prepareItems, advise, laneOf, champProfile, damageTypeOf, buyNow, isStarter, SELL_FIRST, buildDamage };

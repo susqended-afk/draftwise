@@ -2312,6 +2312,19 @@ let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
   {
+    version: '0.46.4',
+    date: 'December 2026',
+    title: 'Builds Checked For Every Champion',
+    changes: [
+      { type: 'fix', text: '<b>Supports start with the support item:</b> OP.GG\'s starting items leave out World Atlas, so DraftWise told supports to start with only potions in champion select, in the imported item set and in game. World Atlas is now always part of a support\'s start.' },
+      { type: 'fix', text: '<b>The right kind of damage in game:</b> the advisor now takes AP or AD from the build players win with on your champion, not from ability texts. No more AP items for AD Qiyana or Bel\'Veth, or AD items for AP Shaco.' },
+      { type: 'fix', text: '<b>Mana items you can buy:</b> builds show Winter\'s Approach, Archangel\'s Staff, Manamune and Whispering Circlet instead of what they turn into, and the advisor can now suggest them, Stormsurge and Mejai\'s Soulstealer when players build them.' },
+      { type: 'fix', text: '<b>Upgraded boots count as boots:</b> third-tier boots such as Gunmetal Greaves no longer make the advisor tell you to buy boots.' },
+      { type: 'fix', text: '<b>Ultimate at 6, 11 and 16:</b> the in-game skill order no longer says to level your ultimate at 12.' },
+      { type: 'fix', text: '<b>Off-meta builds:</b> builds that named Demonic Embrace (not in the game this patch) use Blackfire Torch, and their notes describe the idea without made-up numbers.' },
+    ],
+  },
+  {
     version: '0.46.3',
     date: 'December 2026',
     title: 'Counters You Can Trust',

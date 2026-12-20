@@ -25,6 +25,7 @@ const { prepareItems, isStarter } = require(path.join(ROOT, 'advisor.js'));
 const { analyzeKit } = require(path.join(ROOT, 'kits.js'));
 const { supportItemIds } = require(path.join(ROOT, 'personal.js'));
 const { PETS } = require(path.join(ROOT, 'opgg.js'));
+const offmeta = require(path.join(ROOT, 'offmeta.js'));
 
 const short = (v) => String(v).split('.').slice(0, 2).join('.');
 
@@ -106,6 +107,21 @@ async function main() {
     const support = supportItemIds(itemJson);
     check(support.length >= 1, 'No support item found (Lane + GoldPer tags): role detection in match history needs it');
     for (const id of Object.keys(PETS)) check(itemJson.data[id], `Jungle pet ${id} (${PETS[id]}) is gone from the item data: update PETS in opgg.js`);
+
+    // Curated off-meta builds (offmeta.js): every keyword must name exactly one item this patch sells.
+    for (const [champ, list] of Object.entries(offmeta)) {
+      for (const ob of list) {
+        for (const kw of ob.itemKeywords) {
+          const hits = pool.filter((it) => it.name.toLowerCase().includes(kw.toLowerCase())).map((it) => it.name);
+          check(hits.length === 1, `offmeta.js ${champ} "${ob.label}": "${kw}" matches ${hits.length ? hits.join(' / ') : 'no item'} this patch`);
+        }
+      }
+    }
+    // Upgraded items OP.GG lists (Fimbulwinter...) must lead back to an item you can buy. The support
+    // item's quest upgrades (Runic Compass -> Bounty of Worlds) are earned, not bought: skipped.
+    for (const [id, it] of Object.entries(itemJson.data)) {
+      if (it.maps?.['11'] && it.specialRecipe && !it.gold?.purchasable && !(it.tags || []).includes('Lane')) check(itemJson.data[it.specialRecipe]?.gold?.purchasable, `${it.name} (${id}) upgrades from ${it.specialRecipe}, which can't be bought: builds would show it`);
+    }
 
     // Every champion's kit reads (abilities -> damage types, healing, crowd control).
     const kitErrors = [];
