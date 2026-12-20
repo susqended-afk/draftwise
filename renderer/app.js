@@ -763,9 +763,83 @@ function whyBodyHtml(wk) {
   if (w === undefined || w === null) return '<div class="skeleton"></div><div class="skeleton short"></div>';
   if (w === false) return '<p class="why-none">Couldn\'t load this matchup just now. Close and open it to try again.</p>';
   const group = (title, cls, rows) => (rows && rows.length ? `<div class="why-group ${cls}"><h5>${title}</h5><ul>${rows.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>` : '');
-  const html = group('Why it works', 'good', w.why) + group('How to play it', 'play', w.how) + group('Watch out for', 'warn', w.watch);
+  const html = group('Why it works', 'good', w.why) + group('How to play it', 'play', w.how) + group('Watch out for', 'warn', w.watch) + planHtml(w.plan, wk);
   return html || '<p class="why-none">There aren\'t enough games in this matchup yet to say more than the win rate.</p>';
 }
+
+// ---- Counters: the plan to win the matchup (runes, spells, items, skills) ----
+// From counterPlan in main.js: runes and items from the same games, the page checked to fit the
+// build and the champion. Every number shows the games behind it.
+function planHtml(plan, wk) {
+  if (!plan || !data) return '';
+  const [pickKey, oppKey] = wk.split('|').map(Number);
+  const pick = byKey.get(pickKey);
+  const opp = byKey.get(oppKey);
+  if (!pick || !opp) return '';
+  const it = (id) => data.items[id] || null;
+  const icon = (id, tip) => { const x = it(id); return x ? `<img src="${x.icon}" alt="" title="${esc(tip || x.name)}">` : ''; };
+  const g = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n || 0));
+  const wr = (x, n) => (x != null && n ? `<span class="plan-stat"><span class="bw-wr ${x >= 0.53 ? 'good-wr' : x <= 0.47 ? 'bad-wr' : ''}">${pctText(x)}</span><span class="bw-games">${g(n)} games</span></span>` : n ? `<span class="plan-stat"><span class="bw-games">${g(n)} games</span></span>` : '');
+  const sec = (title, body, meta = '') => (body ? `<div class="plan-sec"><div class="plan-head"><b>${title}</b>${meta}</div>${body}</div>` : '');
+  const src = plan.source === 'matchup'
+    ? `From ${g(plan.games)} Emerald+ games of ${esc(pick.name)} against ${esc(opp.name)} this patch.`
+    : `Few games of ${esc(pick.name)} against ${esc(opp.name)} yet, so runes and items come from all ${esc(pick.name)} games this patch.`;
+
+  // Runes
+  let runeSec = '';
+  if (plan.runes && plan.runes.page) {
+    const r = plan.runes;
+    const alts = (r.alternatives || []).filter((a) => a.keystone && a.games >= 20).map((a) => `${esc(a.keystone)} (${Math.round(a.pick * 100)}%, ${g(a.games)} games)`).join(', ');
+    const lines = [...(r.why || []).map(esc), ...(r.fit && !r.fit.ok ? [`<span class="bad-wr">Check before importing: ${esc(r.fit.problems.join('; '))}.</span>`] : []), ...(alts ? [`Other keystones players run here: ${alts}.`] : [])];
+    runeSec = sec('Runes', `${runePageCompact(r.page)}<ul class="plan-notes">${lines.map((l) => `<li>${l}</li>`).join('')}</ul><button class="btn plan-btn" data-plan-runes="${esc(wk)}">Import runes${plan.spells && plan.spells.ids.length >= 2 ? ' + spells' : ''}</button>`, `<span class="plan-stat"><span class="bw-games">run by ${Math.round(r.group.pick * 100)}% · ${g(r.group.games)} games</span></span>`);
+  }
+  // Summoner spells
+  const sps = plan.spells ? plan.spells.ids.map((k) => data.summonerSpells[k]).filter(Boolean) : [];
+  const spellSec = sps.length ? sec('Summoner spells', `<div class="build-spell-row">${sps.map((s) => `<span class="spell-chip"><img src="${s.icon}" alt=""><b>${esc(s.name)}</b></span>`).join('')}</div>`, wr(plan.spells.winRate, plan.spells.games)) : '';
+  // Items
+  const why = plan.itemWhy || {};
+  const start = plan.starter && plan.starter.ids.length ? `<div class="plan-row"><small>Start</small><div class="item-strip">${plan.starter.ids.map((id) => icon(id, why[id] ? `${it(id)?.name}: ${why[id]}` : '')).join('')}</div>${plan.starter.supportItemAdded ? '<span class="bw-games">support item added: everyone in the role starts with it</span>' : wr(plan.starter.winRate, plan.starter.games)}</div>` : '';
+  const core = plan.core.ids.length ? `<div class="plan-row"><small>Core</small><div class="core-path">${plan.core.ids.map((id, i) => `<div class="core-step" title="${esc(why[id] ? `${it(id)?.name}: ${why[id]}` : it(id)?.name || '')}">${icon(id)}<span class="core-num">${i + 1}</span><span class="core-name">${esc(it(id)?.name || '')}</span></div>${i < plan.core.ids.length - 1 ? '<span class="core-arrow">›</span>' : ''}`).join('')}</div>${wr(plan.core.winRate, plan.core.games)}</div>` : '';
+  const winCore = '';
+  const boots = plan.boots.length ? `<div class="plan-row"><small>Boots</small><div class="item-strip">${plan.boots.map((b) => icon(b.id, `${it(b.id)?.name}: ${b.winRate != null ? pctText(b.winRate) + ' win, ' : ''}${g(b.games)} games`)).join('')}</div>${plan.bootsAlt && it(plan.bootsAlt.id) ? `<span class="bw-games">or ${esc(it(plan.bootsAlt.id).name)} ${esc(plan.bootsAlt.why)}</span>` : wr(plan.boots[0].winRate, plan.boots[0].games)}</div>` : '';
+  const later = plan.later.length ? `<div class="plan-row"><small>Then</small><div class="item-strip">${plan.later.map((x) => icon(x.id, `${it(x.id)?.name}: item ${x.slot}, built by ${Math.round(x.pick * 100)}%, ${x.winRate != null ? pctText(x.winRate) + ' win, ' : ''}${g(x.games)} games`)).join('')}</div></div>` : '';
+  const answers = plan.answers.filter((a) => it(a.id) && a.why).map((a) => `<li>${icon(a.id)} <b>${esc(it(a.id).name)}</b>: ${esc(a.why)}${a.data ? ` <span class="bw-games">${esc(a.data)}</span>` : ''}</li>`).join('');
+  const itemSec = sec('Items', `${start}${core}${winCore}${boots}${later}${answers ? `<ul class="plan-notes plan-answers">${answers}</ul>` : ''}<button class="btn plan-btn" data-plan-items="${esc(wk)}">Import item set</button>`);
+  // Skills
+  const skillSec = plan.skills ? sec('Skills', `<div class="skill-prio-row">${plan.skills.maxOrder.map((k) => `<span class="sp-key">${k}</span>`).join('<span class="sp-arr">›</span>')}<span class="bw-games">max order · start ${plan.skills.first.join(' › ')} · R at 6, 11, 16</span></div>`, wr(plan.skills.winRate, plan.skills.games)) : '';
+  return `<div class="why-group plan"><h5>Win it with</h5><p class="plan-src">${src}</p>${runeSec}${spellSec}${itemSec}${skillSec}</div>`;
+}
+
+// Import a counter's plan: the rune page (and its spells) or the item set, straight into the client.
+document.addEventListener('click', async (e) => {
+  const rb = e.target.closest('[data-plan-runes]');
+  const ib = e.target.closest('[data-plan-items]');
+  if (!rb && !ib) return;
+  e.stopPropagation();
+  const wk = (rb || ib).dataset.planRunes || (rb || ib).dataset.planItems;
+  const w = whyData.get(wk);
+  const plan = w && w.plan;
+  const [pickKey, oppKey, role] = wk.split('|');
+  const pick = byKey.get(Number(pickKey));
+  const opp = byKey.get(Number(oppKey));
+  if (!plan || !pick || !opp) return;
+  if (demo) return snack(`Preview: in a real champion select this imports the ${rb ? 'runes' : 'item set'} for ${pick.name} vs ${opp.name}.`);
+  if (rb) {
+    const r = await api.importRunes(plan.runes.page, `${pick.name} vs ${opp.name}`);
+    if (!r.ok) return snack(r.error, true);
+    let spells = '';
+    // Spells only go on the champion you're actually on: the client sets them for your own pick.
+    if (plan.spells && plan.spells.ids.length >= 2 && currentParsed?.champ?.key === pick.key && config.importSpells !== false) {
+      const s = await api.setSpells(plan.spells.ids);
+      if (s.ok) spells = ` + ${spellNames(plan.spells.ids)}`;
+    }
+    snack(`Imported ${plan.runes.page.keystoneName} runes${spells} for ${pick.name} vs ${opp.name}`);
+  } else {
+    const r = await api.importItems(pick.key, role, opp.key);
+    if (!r || r.ok === false) return snack((r && r.error) || 'Couldn\'t import the item set', true);
+    snack(`Item set "${(r.data && r.data.title) || `${pick.name} vs ${opp.name}`}" is in your shop`);
+  }
+}, true);
 function blindWhyHtml(b, role) {
   if (!b || !b.vs) return '';
   const rows = b.vs.filter((v) => byKey.get(v.championId)).sort((x, y) => y.chance - x.chance).map((v) => {
@@ -985,7 +1059,7 @@ async function updateMatchups(p) {
     const field = blind && blind.field ? blind.field.filter((f) => byKey.get(f.championId)).slice(0, 6) : [];
     const prep = blind && blind.prep ? blind.prep.filter((x) => byKey.get(x.opponent) && byKey.get(x.best.championId)) : [];
     const possible = opp ? `<div class="vs-row"><div class="vs-champs">${p.champ ? `<img src="${p.champ.icon}" alt="">` : '<span class="vs-blank"></span>'}<span class="vs-x">vs</span><img src="${opp.icon}" alt=""><div class="vs-name"><b>${esc(opp.name)}?</b><small>Picked, but could play another role</small></div></div>${m && m.winRate != null && m.games >= 30 ? `<div class="h2h"><b class="${wrClass(m.winRate)}">${pctText(m.winRate)}</b><small>${m.games.toLocaleString('en-US')} games</small></div>` : ''}</div>` : '';
-    const guessPrep = opp && counters.length ? counters.find((c) => byKey.get(c.championId) && !unavailable.has(c.championId) && c.winRate >= 0.5) : null;
+    const guessPrep = opp && counters.length ? counters.find((c) => byKey.get(c.championId) && !unavailable.has(c.championId) && c.wins) : null;
     const whoRows = contested.map((x) => `<div class="who-row"><img src="${x.c.icon}" alt=""><span class="who-name">${esc(x.c.name)}</span><span class="who-bar"><i style="width:${Math.round(x.p * 100)}%"></i></span><b>${Math.round(x.p * 100)}%</b>${p.champ ? `<span class="who-you ${x.yours != null ? wrClass(x.yours) : ''}" title="${esc(p.champ.name)}'s win rate against ${esc(x.c.name)}">${x.yours != null ? pctText(x.yours) : '–'}</span>` : ''}</div>`).join('');
     const openRow = contested.length && laneOpen >= 0.08 ? `<div class="who-row open"><span class="who-blank"></span><span class="who-name">Not picked yet</span><span class="who-bar"><i style="width:${Math.round(laneOpen * 100)}%"></i></span><b>${Math.round(laneOpen * 100)}%</b>${p.champ ? '<span class="who-you"></span>' : ''}</div>` : '';
     const who = contested.length ? `<div class="sub-head">Who is their ${esc(roleName)}?${p.champ ? `<span class="who-head-you">${esc(p.champ.name)} wins</span>` : ''}</div><div class="who-list">${whoRows}${openRow}</div><div class="note-line"><span class="dot-i"></span>Their roles are hidden, so this is worked out from how often each of their champions is played in each lane, all five picks together. It firms up with every pick.</div>` : '';
@@ -1081,16 +1155,17 @@ async function updateMatchups(p) {
           if (eMR >= 0.65 && ctags.includes('Tank')) b += 1.5;
           return b;
         })() : 0;
-        // A counter is ranked by how often it actually beats the opponent (in points above 50%). Your
-        // pool, team needs and their comp only break near-ties: together they add at most 1.5
-        // points, so they can't lift a pick over one that clearly wins the matchup more.
+        // A counter is ranked by its estimated real win rate against the opponent (g.smoothed: both
+        // champions' strength plus as much of the matchup's own result as its games can be trusted,
+        // main.js counterRow), in points above 50%. Your pool, team needs and their comp only break
+        // near-ties: together they add at most 1.5 points.
         const wr = g ? ((g.smoothed != null ? g.smoothed : g.winRate) - 0.5) * 100 : -50;
         const extras = Math.min(1.5, (you ? Math.max(0, Math.min(0.6, (you.score - 0.35) * 2)) + 0.2 : 0) + (coachSet.has(id) ? 0.3 : 0) + fills.length * 0.25 + compFit * 0.15);
         return { id, g, you, score: wr + extras, fills, pool: coachSet.has(id) };
       }).filter((c) => byKey.get(c.id) && !unavailable.has(c.id) && c.g);
-      // Only picks that win the matchup (50%+ over 100+ games) are counters. When nothing does,
-      // show the closest matchups instead and say so in the heading.
-      const winners = list.filter((c) => c.g.winRate >= 0.5);
+      // Only picks that win the matchup are counters: 50%+ in its games (100+) and an estimated real
+      // win rate of 50%+. When nothing does, show the closest matchups and say so in the heading.
+      const winners = list.filter((c) => c.g.wins);
       noCounter = !winners.length && list.length > 0;
       list = (winners.length ? winners : list).sort((a, b) => b.score - a.score).slice(0, 5);
     } else if (contested.length && contested.reduce((n, x) => n + x.p, 0) >= 0.5 && contested.some((x) => x.list.length)) {
@@ -1167,7 +1242,7 @@ async function updateMatchups(p) {
         })();
         const fullReason = [reason, compNote].filter(Boolean).join(' · ');
         const tags = [c.pool ? '<span class="mu-pool">pool</span>' : '', c.you ? `<span class="tag-sub">you ${record(c.you)}</span>` : '', ''].filter(Boolean).join('');
-        const tip = [c.g && opp ? `${pctText(c.g.winRate)} win rate vs ${opp.name} over ${c.g.games.toLocaleString('en-US')} games, ${signed(c.g.delta)} vs expected` : '', c.l ? `${pctText(c.l.winRate)} win rate, ${(c.l.pickRate * 100).toFixed(0)}% pick rate this patch` : '', c.you ? `You: ${record(c.you)} on ${ch.name}` : ''].filter(Boolean).join(' · ');
+        const tip = [c.g && opp ? `${pctText(c.g.winRate)} win rate vs ${opp.name} over ${c.g.games.toLocaleString('en-US')} games; estimated real win rate ${pctText(c.g.smoothed)} once luck is taken out` : '', c.l ? `${pctText(c.l.winRate)} win rate, ${(c.l.pickRate * 100).toFixed(0)}% pick rate this patch` : '', c.you ? `You: ${record(c.you)} on ${ch.name}` : ''].filter(Boolean).join(' · ');
         const wr = c.safe ? c.safe.exp : c.g ? c.g.winRate : c.blind ? c.blind.fieldWinRate : c.l ? c.l.winRate : null;
         const edgeCls = c.safe ? (c.safe.worst >= 0.5 ? 'good-wr' : 'bad-wr') : c.g ? '' : c.blind ? (c.blind.fieldWinRate >= 0.5 ? 'good-wr' : 'bad-wr') : '';
         const edgeVal = c.safe ? pctText(c.safe.worst) : c.g ? (c.g.games >= 1000 ? `${(c.g.games / 1000).toFixed(1)}k` : String(c.g.games)) : c.blind ? signed(c.blind.fieldWinRate - 0.5) : c.l ? `${(c.l.pickRate * 100).toFixed(0)}%` : '';
@@ -2311,6 +2386,17 @@ let tierLoading = null; // { done, total } while a rank's list fills in
 let tierRanks = null;
 let tierPool = new Set();
 const PATCH_NOTES = [
+  {
+    version: '0.46.5',
+    date: 'December 2026',
+    title: 'Counter Plans',
+    changes: [
+      { type: 'new', text: '<b>A full plan for every counter:</b> open any pick under "Counters vs …" for the rune page, summoner spells, start, core items, boots, next items, items that answer the opponent and skill order for that exact matchup, with one-click import of the runes and the item set.' },
+      { type: 'improve', text: '<b>Runes and items that go together:</b> both come from the same games: the page most players run in that matchup, never one that wastes a rune on your champion. The runes card, imported item set and in-game advisor use the same plan.' },
+      { type: 'improve', text: '<b>Counters ranked by their real chances:</b> measured over 10,531 matchups, the matchup itself is worth only 1 to 2 win-rate points beyond champion strength, and small samples are mostly luck. Counters are ranked by an estimate that weighs both, so lucky records no longer top the list.' },
+      { type: 'fix', text: '<b>No more "better" builds that were luck:</b> picking a rune page, core or start for a higher win rate than the most played one happened as often in shuffled data, so those picks (and "Highest win rate build") are gone. Twitch now starts Doran\'s Bow, not Doran\'s Ring.' },
+    ],
+  },
   {
     version: '0.46.4',
     date: 'December 2026',

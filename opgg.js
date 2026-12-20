@@ -326,7 +326,7 @@ const PET_ID = { 'Scorchclaw Pup': 1101, 'Gustwalker Hatchling': 1102, 'Mosstomp
 // The starting items that win most. Junglers: the pet most players raise, unless another pet is
 // common too (25%+ of games, 200+ games) and wins more after pulling it toward the average by 1,000
 // games; then the most played start with that pet.
-// Laners: the start with the best win rate, pulled toward the most popular start's by 800 games.
+// Laners: the most played start (see the note at the end of bestStart).
 const mostPlayed = (variants) => (variants || []).reduce((a, b) => (!a || (b.play || 0) > (a.play || 0) ? b : a), null);
 
 function bestStart(variants) {
@@ -350,12 +350,10 @@ function bestStart(variants) {
     const starter = all.filter((v) => v.ids.some((id) => PETS[id] === pet.name)).reduce((a, b) => (b.play > a.play ? b : a));
     return { starter, pet: pet.id, pets };
   }
-  const list = all.filter((v) => v.play >= 300);
-  if (!list.length) return { starter: all.reduce((a, b) => (b.play > a.play ? b : a)), pet: null, pets: [] };
-  const top = list.reduce((a, b) => (b.play > a.play ? b : a));
-  const base = top.win / top.play;
-  const score = (v) => (v.win + 800 * base) / (v.play + 800);
-  return { starter: list.reduce((a, b) => (score(b) > score(a) ? b : a)), pet: null, pets: [] };
+  // Laners: the most played start. Picking the start with the better win rate instead switched as
+  // often as pure chance would (58 vs 56 expected over 903 matchups, patch 16.24): e.g. Doran's
+  // Ring on 333 games over Doran's Bow on 5,473 for Twitch, on a 0.3-point difference.
+  return { starter: all.reduce((a, b) => (b.play > a.play ? b : a)), pet: null, pets: [] };
 }
 
 // OP.GG answers some fields with one entry and others with a list of them, most popular first.

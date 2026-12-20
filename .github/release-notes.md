@@ -1,6 +1,13 @@
-# Builds Checked For Every Champion
+# Counter Plans: Runes, Items And Skills For Every Counter
 
-## New in 0.46.4
+## New in 0.46.5
+- **A full plan for every counter.** Open any pick under "Counters vs …" and it now shows how to win that exact matchup: the rune page, summoner spells, start, core items in order, boots, what to build next, items that answer the opponent, and skill order. One click imports the runes (and spells, once you're on that champion) or the item set into League.
+- **Runes and items that go together.** Runes and items come from the same games. The rune page is the one most players run in that matchup, never one that wastes a rune on your champion (Manaflow Band without mana, Presence of Mind without mana or energy). The runes card, the imported item set and the in-game advisor all use the same plan.
+- **Counters ranked by their real chances.** We measured every matchup this patch (10,531 pairs): beyond how strong each champion is, the matchup itself is worth only about 1 to 2 win-rate points, and a few hundred games of one matchup are mostly luck. Counters are now ranked by an estimate that combines both champions' strength with as much of the matchup's own result as its games can be trusted. In the jungle, where the opponent matters least, strong champions now rank above lucky matchup records. When nothing is expected to beat a champion, the list says so.
+- **No more "better" builds that were luck.** Picking a rune page, core or start because its win rate looked higher than the most played one turned out to be chance: it happened as often in randomly shuffled data. Those picks are gone ("Highest win rate build" too); you get what most players run, from the most games. That's also why Twitch now starts Doran's Bow (5,473 games) rather than Doran's Ring (333 games).
+- **Few games, bigger sample.** When a matchup's core has fewer than 60 games, runes and items come from all of the champion's games this patch, and the plan says so.
+
+## From 0.46.4
 - **Supports start with the support item.** OP.GG's starting items leave out World Atlas, so DraftWise told supports to start with only potions in champion select, in the item set it imports into League and in game. World Atlas is now always part of a support's start.
 - **The right kind of damage in game.** The in-game advisor now takes AP or AD from the build players win with on your champion, not from reading ability texts. It no longer offers AP items to AD Qiyana or Bel'Veth, or AD items to AP Shaco.
 - **Mana items you can buy.** Builds show Winter's Approach, Archangel's Staff, Manamune and Whispering Circlet instead of what they turn into (Fimbulwinter, Seraph's Embrace, Muramana, Diadem of Songs), and the in-game advisor can now suggest them, Stormsurge and Mejai's Soulstealer when players build them.

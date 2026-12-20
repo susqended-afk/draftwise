@@ -25,6 +25,8 @@ const { DiscordPresence } = require('./discord');
 const { createTFT } = require('./tft');
 const tftPlan = require('./tftplan');
 const { champProfile, damageTypeOf, buildDamage } = require('./advisor');
+const { chooseRunes } = require('./fit');
+const { maxOrderFrom } = require('./skills');
 const { gameWindowRect } = require('./gamewindow');
 const { skillPlan, nextSkill } = require('./skills');
 const { previewGame } = require('./preview');
@@ -436,15 +438,39 @@ let selectedBuildCore = null; // { champId, role, core: number[] } set by user i
 function idOfKey(ctx, key) {
   return Object.values(ctx.champs).find((c) => c.key === Number(key))?.id || null;
 }
+// The data a matchup's plan comes from, the same everywhere (counter panel, runes card, imported
+// item set, in-game advisor): the matchup's own games when its most played core has at least
+// MIN_CORE_GAMES games, else the champion's overall data this patch, a far bigger sample. Spells,
+// the lane tip and the head-to-head record always come from the matchup.
+const MIN_CORE_GAMES = 60;
+async function matchupData(meId, oppId, role) {
+  const g = oppId ? await opgg.guide(meId, oppId, role).catch(() => null) : null;
+  const bg = g ? buildFromGuide(g, 'Emerald+', role) : null;
+  if (bg && bg.core.length && bg.coreGames >= MIN_CORE_GAMES) return { b: bg, d: g.data, g, source: 'matchup' };
+  const a = await opgg.analysis(meId, role, config.buildTier).catch(() => null);
+  const ba = a ? buildFromAnalysis(a, tierLabel(), role) : null;
+  if (ba && ba.core.length) {
+    const b = bg ? { ...ba, vs: null, games: bg.games, winRate: bg.winRate, spells: bg.spells, tip: bg.tip, laneAdvantage: bg.laneAdvantage, playStyle: bg.playStyle } : ba;
+    return { b, d: a, g, source: 'overall' };
+  }
+  return bg ? { b: bg, d: g.data, g, source: 'matchup' } : null;
+}
+// The rune page for a matchup: the one that wins most and fits its core and the champion (fit.js).
+async function planRunes(ctx, meId, md) {
+  if (!md || !md.d) return null;
+  const facts = await oppFacts(ctx, meId);
+  const partype = ctx.champs[meId]?.partype;
+  return chooseRunes(md.d, md.b.core, ctx.items, { usesMana: facts?.kit ? facts.kit.usesMana : partype === 'Mana', energy: partype === 'Energy' });
+}
+
 async function opggBuild(meId, role, oppId) {
   await getAdvisorCtx();
   const key = `${meId}|${role}|${oppId || ''}|${config.buildTier}`;
   if (builds.has(key)) return Promise.resolve(builds.get(key)).then((b) => applyBuildOverride(b, meId, role));
   const p = (async () => {
     if (oppId) {
-      const g = await opgg.guide(meId, oppId, role).catch(() => null);
-      const b = g ? buildFromGuide(g, 'Emerald+', role) : null;
-      if (b && b.core.length) return b;
+      const md = await matchupData(meId, oppId, role);
+      if (md && md.b.core.length) return md.b;
     }
     return buildFromAnalysis(await opgg.analysis(meId, role, config.buildTier).catch(() => null), tierLabel(), role);
   })().then((b) => {
@@ -520,28 +546,20 @@ async function opggRunes(champKey, role, oppKey) {
   const opp = oppKey ? idOfKey(ctx, oppKey) : null;
   if (!me) return [];
   const pages = [];
-  const add = (r, label, kind, vs = '') => {
-    if (!r || !r.primary_rune_ids || r.primary_rune_ids.length < 4 || (r.secondary_rune_ids || []).length < 2 || (r.stat_mod_ids || []).length < 3) return;
-    if (pages.some((p) => p.perkIds[0] === r.primary_rune_ids[0] && p.perkIds[4] === r.secondary_rune_ids[0] && p.perkIds[5] === r.secondary_rune_ids[1])) return;
-    pages.push({
-      primaryStyleId: r.primary_page_id,
-      subStyleId: r.secondary_page_id,
-      perkIds: [...r.primary_rune_ids, ...r.secondary_rune_ids, ...r.stat_mod_ids],
-      keystoneName: r.primary_rune_names?.[0] || '',
-      position: role,
-      source: label,
-      kind,
-      vs,
-      games: r.play || 0,
-      winRate: r.play ? r.win / r.play : null,
-    });
+  // chosen: fit.js chooseRunes result (the page that wins most and fits the core and champion).
+  const add = (chosen, label, kind, vs = '') => {
+    const pg = chosen && chosen.page;
+    if (!pg || pg.perkIds.length < 9) return;
+    if (pages.some((p) => p.perkIds.join() === pg.perkIds.join())) return;
+    pages.push({ ...pg, position: role, source: label, kind, vs, fit: chosen.fit, popularKeystone: chosen.popular ? chosen.popular.keystoneName : '', switched: chosen.switchedFromPopular, group: chosen.group });
   };
   if (opp) {
-    const g = await opgg.guide(me, opp, role).catch(() => null);
-    add(first(g?.data?.runes), `Matchup vs ${ctx.champs[opp].name}`, 'matchup', ctx.champs[opp].name);
+    const md = await matchupData(me, opp, role);
+    const oppName = ctx.champs[opp].name;
+    add(await planRunes(ctx, me, md), md && md.source === 'overall' ? `${tierLabel()} players (few games vs ${oppName})` : `Matchup vs ${oppName}`, 'matchup', oppName);
   }
   const a = await opgg.analysis(me, role, config.buildTier).catch(() => null);
-  add(first(a?.runes), `${tierLabel()} players`, 'meta');
+  if (a) add(await planRunes(ctx, me, { d: a, b: buildFromAnalysis(a, tierLabel(), role), source: 'overall' }), `${tierLabel()} players`, 'meta');
   return pages;
 }
 
@@ -598,11 +616,17 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
     opgg.analysis(me, role, 'master_plus').catch(() => null),
   ]);
   if (!g) return null;
-  const b = buildFromGuide(g, 'Emerald+', role);
+  // Items from the same data as the runes card and the counter plan (matchupData): the matchup's
+  // own builds, or the champion's overall ones when the matchup's core has too few games.
+  const md = await matchupData(me, opp, role);
+  const b0 = buildFromGuide(g, 'Emerald+', role);
+  const coreSource = md ? md.source : 'matchup';
+  const b = coreSource === 'overall' ? { ...b0, core: md.b.core, coreGames: md.b.coreGames, coreWin: md.b.coreWin, corePick: md.b.corePick, boots: md.b.boots, slots: md.b.slots, starter: md.b.starter, pet: md.b.pet, pets: md.b.pets, winCore: null } : b0;
   const bDiamond = aDiamond ? buildFromAnalysis(aDiamond, 'Diamond+', role) : null;
   const bMaster = aMaster ? buildFromAnalysis(aMaster, 'Master+', role) : null;
   const altBuilds = [];
-  if (b.winCore) altBuilds.push({ label: 'Highest win rate build', source: 'win', core: b.winCore.ids.slice(0, 3), coreWin: b.winCore.win, coreGames: b.winCore.games });
+  // No 'Highest win rate build': in a matchup, a core with a better record than the most played
+  // one turns up as often as pure chance would make it (105 vs 95 expected, 1,291 matchups, 16.24).
   if (bDiamond && coreDiffers(bDiamond.core, b.core)) altBuilds.push({ label: 'Diamond+ Build', source: 'tier', core: bDiamond.core.slice(0, 3), coreWin: bDiamond.coreWin, coreGames: bDiamond.coreGames });
   if (bMaster && coreDiffers(bMaster.core, b.core) && (!altBuilds.length || coreDiffers(bMaster.core, altBuilds[0].core))) altBuilds.push({ label: 'Master+ Build', source: 'tier', core: bMaster.core.slice(0, 3), coreWin: bMaster.coreWin, coreGames: bMaster.coreGames });
   const poolItemsMap = Object.fromEntries(ctx.pool.map((p) => [String(p.id), p]));
@@ -615,6 +639,7 @@ ipcMain.handle('meta:matchup', async (_e, champKey, oppKey, role) => {
   return {
     games: b.games,
     winRate: b.winRate,
+    coreSource,
     laneAdvantage: adv ? adv.key : null,
     playStyle: d.recommended_play_style || '',
     tip: d.opponent_champion_tip || '',
@@ -742,21 +767,87 @@ ipcMain.handle('meta:counters', async (_e, oppKey, role, withKey) => {
   const rows = g?.data?.counters || [];
   const oppTotal = rows.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
   const oppBase = oppTotal[0] ? oppTotal[1] / oppTotal[0] : baseByName[ctx.champs[opp].name.toLowerCase()] || 0.5;
-  return rows.filter((r) => r.play >= 100).map((r) => counterRow(r, baseByName, oppBase)).sort(byCounterStrength);
+  return rows.filter((r) => r.play >= 100).map((r) => counterRow(r, baseByName, oppBase, role)).sort(byCounterStrength);
 });
 
+// How far to trust one matchup's own games, per role: the matchup's result counts for
+// games / (games + K) and the rest comes from both champions' overall strength this patch.
+// K = 0.25 / (real matchup effect)². Measured on patch 16.24 over every matchup with 100+ games
+// (10,531 pairs): beyond champion strength, the matchup itself moves the real win rate by about
+// 2.2 points top, 1.9 mid and bot, 1.5 support and 1.2 jungle, while chance alone spreads a
+// typical sample (about 270 games) by about 3 points. A raw matchup win rate is mostly luck, and
+// in the jungle the opponent barely matters.
+const MATCHUP_TRUST = { top: 530, jungle: 1730, middle: 680, bottom: 730, utility: 1160 };
+
 // One row of the opponent's results (OP.GG counts the opponent's wins), turned around to the pick's
-// side. A counter is a pick that actually wins the matchup, so picks are ranked by their win rate
-// against the opponent, pulled toward 50% by 100 games' worth so a lucky small sample can't top the
-// list. delta (how much better than both champions' usual win rates predict) is kept as extra
-// information only: a pick can beat expectations and still lose the matchup.
-function counterRow(r, baseByName, oppBase) {
+// side. smoothed: the best estimate of the pick's real win rate against the opponent: what both
+// champions' strength predicts (expected), moved toward the matchup's own result by how much its
+// games can be trusted. Picks are ranked by it. A counter must win in its games (winRate) and be
+// expected to win (smoothed). delta: the estimated matchup effect beyond champion strength.
+function counterRow(r, baseByName, oppBase, role) {
   const winRate = 1 - r.win / r.play;
-  const smoothed = (r.play - r.win + 50) / (r.play + 100);
   const base = baseByName[String(r.champion_name).toLowerCase()] ?? 0.5;
-  return { championId: r.champion_id, games: r.play, winRate, smoothed, delta: smoothed - (base - oppBase + 0.5), margin: 1.96 * Math.sqrt((winRate * (1 - winRate)) / r.play), wins: winRate >= 0.5 };
+  const expected = base - oppBase + 0.5;
+  const k = MATCHUP_TRUST[role] || 800;
+  const smoothed = expected + (r.play / (r.play + k)) * (winRate - expected);
+  return { championId: r.champion_id, games: r.play, winRate, smoothed, expected, delta: smoothed - expected, margin: 1.96 * Math.sqrt((winRate * (1 - winRate)) / r.play), wins: winRate >= 0.5 && smoothed >= 0.5 };
 }
 const byCounterStrength = (a, b) => b.smoothed - a.smoothed || b.games - a.games;
+
+// The full plan for playing a pick into a lane opponent: the rune page that wins and fits, summoner
+// spells, start, core, boots and later items, skill order, and item answers to the opponent. Runes
+// and items come from the same data (matchupData), and the page is checked against the core and
+// the champion (fit.js). Every number comes with the games behind it.
+async function counterPlan(ctx, pickId, oppId, role) {
+  const md = await matchupData(pickId, oppId, role);
+  if (!md || !md.b) return null;
+  const b = md.b;
+  const pick = ctx.champs[pickId];
+  const opp = ctx.champs[oppId];
+  const pct = (x) => `${(x * 100).toFixed(1)}%`;
+  const n = (x) => Number(x || 0).toLocaleString('en-US');
+  const names = (ids) => ids.map((id) => ctx.items[id]?.name).filter(Boolean);
+  const where = md.source === 'matchup' ? `against ${opp.name}` : `on ${pick.name} this patch (few games against ${opp.name})`;
+
+  const ch = await planRunes(ctx, pickId, md);
+  let runes = null;
+  if (ch) {
+    // Rune pages are described by how many players run them, not by their own win rates: inside
+    // one champion's games those differ no more than chance would make them (fit.js chooseRunes).
+    const why = [];
+    if (ch.group.games) why.push(`The page ${Math.round(ch.group.pick * 100)}% of players run ${where} (${n(ch.group.games)} games), from the same games as the items below, so runes and items go together.`);
+    if (ch.switchedFromPopular && ch.popular && ch.popularFit && !ch.popularFit.ok) why.push(`The most played page (${ch.popular.keystoneName}) was passed over: ${ch.popularFit.problems[0]}.`);
+    const core = names(b.core);
+    if (ch.fit.ok && core.length) why.push(`${ch.page.keystoneName} (${ch.page.primaryName} + ${ch.page.secondaryName}) with ${core.join(', ')}.`);
+    runes = { page: ch.page, fit: ch.fit, group: ch.group, why, alternatives: ch.alternatives.map((a) => ({ keystone: a.keystoneName, games: a.games, pick: a.pick })) };
+  }
+  const opt = (x) => ({ id: x.id, games: x.games || 0, winRate: x.games ? x.win : null, pick: x.pick || 0 });
+  const later = [];
+  for (const s of [4, 5, 6]) {
+    for (const x of (b.slots[s] || []).filter((x) => x.games >= 30 && ctx.items[x.id] && !b.core.includes(x.id))) {
+      if (!later.some((l) => l.id === x.id)) later.push({ ...opt(x), slot: s });
+    }
+  }
+  const order = b.skills && b.skills.order ? b.skills.order.replace(/[^QWER]/g, '') : '';
+  const sp = b.spells && b.spells.ids ? b.spells : null;
+  const explain = explainBuild(b, ctx.items, await oppFacts(ctx, oppId));
+  return {
+    source: md.source,
+    games: b.games || 0,
+    winRate: b.winRate,
+    runes,
+    spells: sp ? { ids: sp.ids, games: sp.play || 0, winRate: sp.play ? sp.win / sp.play : null } : null,
+    starter: b.starter ? { ids: b.starter.ids, games: b.starter.play || 0, winRate: b.starter.play && !b.starter.addedSupportItem ? b.starter.win / b.starter.play : null, supportItemAdded: !!b.starter.addedSupportItem } : null,
+    core: { ids: b.core, games: b.coreGames || 0, winRate: b.coreWin, pick: b.corePick || 0 },
+    winCore: null, // a better-record core is noise in matchup samples (see meta:matchup)
+    boots: (b.boots || []).filter((x) => ctx.items[x.id]).slice(0, 2).map(opt),
+    later: later.sort((x, y) => y.pick - x.pick).slice(0, 4),
+    answers: (explain && explain.situational ? explain.situational : []).slice(0, 3).map((r) => ({ id: r.id, why: r.why, data: r.data || '' })),
+    itemWhy: Object.fromEntries((explain ? [...explain.core, ...explain.start] : []).map((r) => [r.id, r.why])),
+    bootsAlt: explain && explain.bootsAlt ? { id: explain.bootsAlt.id, why: explain.bootsAlt.why } : null,
+    skills: order ? { maxOrder: maxOrderFrom(order.split('')), first: order.slice(0, 3).split(''), games: b.skills.games || 0, winRate: b.skills.winRate } : null,
+  };
+}
 
 // Why a pick counters a lane opponent, in plain sentences. Every line comes from something
 // checkable: the head-to-head record, who OP.GG gives the lane to, both champions' win rates by
@@ -793,7 +884,7 @@ async function counterWhy(pickKey, oppKey, role, delta) {
 
     if (winRate != null && games >= 100) {
       if (winRate >= 0.5) {
-        const more = edge != null && edge >= 0.01 ? ` That is ${(edge * 100).toFixed(1)} points more than the two champions' usual win rates predict, so the edge comes from this matchup and not just from ${pick.name} being strong.` : '';
+        const more = edge != null && edge >= 0.005 ? ` Once luck is taken out, the matchup itself is worth about ${(edge * 100).toFixed(1)} points on top of what the two champions' strength predicts.` : edge != null ? ` Most of that comes from ${pick.name} being strong this patch rather than from this matchup.` : '';
         why.push({ kind: 'record', text: `${pick.name} wins ${pct(winRate)} of ${games.toLocaleString('en-US')} Emerald+ lane games against ${opp.name}.${more}` });
       } else {
         watch.unshift({ kind: 'record', text: `${pick.name} wins only ${pct(winRate)} of ${games.toLocaleString('en-US')} Emerald+ lane games against ${opp.name}, so it is not a counter: ${opp.name} wins this matchup more often.` });
@@ -841,7 +932,8 @@ async function counterWhy(pickKey, oppKey, role, delta) {
     }
     const tip = String(d.opponent_champion_tip || '').trim();
     if (tip) how.unshift({ kind: 'tip', text: tip });
-    return { pick: pick.key, opp: opp.key, games, winRate, lane: adv === pick.name.toLowerCase() ? 'pick' : adv === opp.name.toLowerCase() ? 'opp' : null, playStyle: String(d.recommended_play_style || ''), why: why.slice(0, 4), how: how.slice(0, 3), watch: watch.slice(0, 2), ready: !!g };
+    const plan = await counterPlan(ctx, pickId, oppId, role).catch(() => null);
+    return { plan, pick: pick.key, opp: opp.key, games, winRate, lane: adv === pick.name.toLowerCase() ? 'pick' : adv === opp.name.toLowerCase() ? 'opp' : null, playStyle: String(d.recommended_play_style || ''), why: why.slice(0, 4), how: how.slice(0, 3), watch: watch.slice(0, 2), ready: !!g };
   })().then((r) => {
     if (!r.ready) whyCache.delete(key); // OP.GG didn't answer: try again next time it's asked
     return r;
@@ -944,7 +1036,7 @@ async function countersInto(ctx, oppId, role) {
   const rows = g?.data?.counters || [];
   const oppTotal = rows.reduce((a, r) => [a[0] + r.play, a[1] + r.win], [0, 0]);
   const oppBase = oppTotal[0] ? oppTotal[1] / oppTotal[0] : 0.5;
-  return rows.filter((r) => r.play >= 100).map((r) => counterRow(r, baseByName, oppBase)).sort(byCounterStrength);
+  return rows.filter((r) => r.play >= 100).map((r) => counterRow(r, baseByName, oppBase, role)).sort(byCounterStrength);
 }
 const blindCache = new Map();
 ipcMain.handle('meta:blind', async (_e, role, exclude, pool) => {
