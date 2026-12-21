@@ -50,6 +50,14 @@ jobs:
           npx --yes @electron/asar list dist/win-unpacked/resources/app.asar > asar.txt
           for f in /main.js /renderer/app.js /renderer/redesign.css /renderer/fonts/sofia-sans-latin-wght-normal.woff2 /node_modules/electron-updater/package.json; do grep -qxF "$f" asar.txt || grep -qF "$(echo "$f" | tr / '\\')" asar.txt || { echo "missing from the app: $f"; exit 1; }; done
 
+      # The same installer under a name that never changes, so one link always downloads the newest:
+      # https://github.com/susqended-afk/draftwise/releases/latest/download/Draftwise-Setup.exe
+      # (the !draftwise chat command and draftwise.lol/download use it). Updates still use the
+      # versioned file named in latest.yml.
+      - name: Copy installer under a fixed name
+        shell: bash
+        run: cp "dist/Draftwise-Setup-${{ steps.v.outputs.version }}.exe" dist/Draftwise-Setup.exe
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -60,4 +68,5 @@ jobs:
           files: |
             dist/Draftwise-Setup-${{ steps.v.outputs.version }}.exe
             dist/Draftwise-Setup-${{ steps.v.outputs.version }}.exe.blockmap
+            dist/Draftwise-Setup.exe
             dist/latest.yml
